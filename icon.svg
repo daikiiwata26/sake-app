@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0f172a"/>
+  <!-- 徳利 -->
+  <path d="M226 110h60v34c0 18 14 30 30 48 28 30 46 66 46 112 0 72-48 112-106 112s-106-40-106-112c0-46 18-82 46-112 16-18 30-30 30-48z" fill="#f59e0b"/>
+  <rect x="218" y="96" width="76" height="22" rx="8" fill="#fbbf24"/>
+  <!-- 蛇の目 -->
+  <circle cx="256" cy="318" r="44" fill="none" stroke="#1e3a8a" stroke-width="14"/>
+  <text x="256" y="452" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="44" letter-spacing="6" fill="#fbbf24">SAKE</text>
+</svg>

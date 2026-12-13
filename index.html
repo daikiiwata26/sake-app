@@ -2,18 +2,30 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SAKE DIPLOMA 学習アプリ</title>
 
-  <!-- PWA Meta Tags -->
+  <!-- PWA -->
+  <link rel="manifest" href="manifest.json">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="SAKE DIPLOMA">
-  <meta name="theme-color" content="#1e293b">
-  <link rel="apple-touch-icon" href="https://via.placeholder.com/192/1e293b/ffffff?text=SAKE">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
 
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- ダークモードの初期適用（ちらつき防止） -->
+  <script>
+    (function () {
+      const pref = localStorage.getItem('sake_theme') || 'system';
+      const dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (dark) document.documentElement.classList.add('dark');
+    })();
+  </script>
+
+  <!-- Tailwind CSS（ビルド済み。新しいクラスを使ったら tools/build-css.ps1 で作り直す） -->
+  <link rel="stylesheet" href="tailwind.css">
   <!-- PapaParse for CSV handling -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
 
@@ -27,193 +39,353 @@
       cursor: pointer;
       user-select: none;
       transition: all 0.2s ease;
-      display: inline-block;
+      display: inline;
       font-weight: bold;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
     }
-    .red-mask.revealed {
-      background-color: #fee2e2;
-      color: #dc2626;
-    }
-    button, input, select {
-      touch-action: manipulation;
+    .red-mask.revealed { background-color: #fee2e2; color: #dc2626; }
+    .dark .red-mask.revealed { background-color: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    button, input, select, label { touch-action: manipulation; }
+    header { padding-top: env(safe-area-inset-top); }
+    body { padding-bottom: calc(3rem + env(safe-area-inset-bottom)); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { scrollbar-width: none; }
+
+    /* ゲーム要素の演出 */
+    @keyframes tile-pop { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.45); } }
+    .tile-new { animation: tile-pop 0.7s ease 0.3s 3; transform-box: fill-box; transform-origin: center; }
+    @keyframes toast-in { from { transform: translateY(-12px); opacity: 0; } to { transform: none; opacity: 1; } }
+    .toast { animation: toast-in 0.25s ease-out; }
+    @keyframes burst { to { transform: translate(var(--dx), var(--dy)) rotate(var(--r)); opacity: 0; } }
+    .burst { position: fixed; pointer-events: none; z-index: 100; font-size: 22px; animation: burst 1.2s ease-out forwards; }
+    @keyframes xp-float { 0% { opacity: 0; transform: translateY(6px); } 20% { opacity: 1; } 100% { opacity: 1; transform: none; } }
+    .xp-float { animation: xp-float 0.6s ease-out; }
+    @keyframes combo-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+    .combo { display: inline-block; animation: combo-pulse 0.5s ease 2; }
+    @media (prefers-reduced-motion: reduce) {
+      .tile-new, .toast, .burst, .xp-float, .combo { animation: none !important; }
     }
   </style>
 </head>
-<body class="bg-slate-50 text-slate-800 font-sans min-h-screen pb-12">
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-200 font-sans min-h-screen">
 
   <!-- Header -->
   <header class="sticky top-0 z-50 bg-slate-900 text-white shadow-md">
-    <div class="max-w-md mx-auto px-4 py-3 flex justify-between items-center">
-      <h1 class="text-lg font-bold tracking-wider text-amber-400">SAKE DIPLOMA</h1>
-      <nav class="flex gap-2">
-        <button id="nav-textbook" onclick="switchTab('textbook')" class="px-3 py-1.5 rounded-lg text-sm font-semibold transition bg-amber-500 text-slate-900 shadow">
-          教科書
-        </button>
-        <button id="nav-quiz" onclick="switchTab('quiz')" class="px-3 py-1.5 rounded-lg text-sm font-semibold transition bg-slate-800 text-slate-300 hover:text-white">
-          クイズ
-        </button>
-      </nav>
+    <div class="max-w-md mx-auto px-4 py-3 flex justify-between items-center gap-2">
+      <h1 class="text-base sm:text-lg font-bold tracking-wide sm:tracking-wider text-amber-400 whitespace-nowrap">SAKE DIPLOMA</h1>
+      <div class="flex items-center gap-1.5">
+        <nav class="flex gap-1">
+          <button id="nav-home" data-tab="home" class="nav-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition">ホーム</button>
+          <button id="nav-textbook" data-tab="textbook" class="nav-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition">教科書</button>
+          <button id="nav-quiz" data-tab="quiz" class="nav-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition">クイズ</button>
+          <button id="nav-stats" data-tab="stats" class="nav-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition">成績</button>
+        </nav>
+        <button id="btn-theme" class="w-8 h-8 flex-shrink-0 rounded-lg bg-slate-800 text-sm flex items-center justify-center" aria-label="表示テーマを切り替え" title="表示テーマ"></button>
+      </div>
     </div>
   </header>
 
   <!-- Main Container -->
   <main class="max-w-md mx-auto p-4">
 
+    <!-- オフライン通知 -->
+    <div id="offline-banner" class="hidden mb-3 text-xs bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200 border border-amber-300 dark:border-amber-800 rounded-lg px-3 py-2"></div>
+
     <!-- Loading Indicator -->
     <div id="loading" class="flex flex-col items-center justify-center my-12 gap-3">
       <div class="w-8 h-8 border-4 border-amber-500 border-t-transparent rounded-full animate-spin"></div>
-      <p class="text-sm text-slate-500">データを読み込み中...</p>
+      <p class="text-sm text-slate-500 dark:text-slate-400">データを読み込み中...</p>
     </div>
+
+    <!-- ==================== ホーム ==================== -->
+    <section id="sec-home" class="hidden space-y-4">
+      <!-- 称号 -->
+      <div class="rounded-xl p-4 bg-gradient-to-br from-slate-900 to-slate-800 dark:from-slate-900 dark:to-slate-950 dark:border dark:border-slate-800 text-white shadow-sm space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-[10px] font-bold text-amber-300/80 tracking-wider">現在の称号</div>
+            <div class="flex items-baseline gap-2">
+              <span id="hm-rank" class="text-xl font-bold text-amber-400"></span>
+              <span id="hm-xp" class="text-xs text-slate-300"></span>
+            </div>
+          </div>
+          <div id="hm-rank-icon" class="text-3xl"></div>
+        </div>
+        <p id="hm-rank-desc" class="text-[11px] text-slate-300 leading-relaxed"></p>
+        <div class="h-2 rounded-full bg-slate-700 overflow-hidden">
+          <div id="hm-xp-bar" class="h-full bg-amber-400 transition-all duration-700" style="width:0%"></div>
+        </div>
+        <div id="hm-xp-next" class="text-[11px] text-slate-400 text-right"></div>
+      </div>
+
+      <!-- 今日の目標 -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <div class="flex items-center gap-4">
+          <div class="relative w-20 h-20 flex-shrink-0">
+            <svg viewBox="0 0 36 36" class="w-20 h-20 -rotate-90">
+              <circle cx="18" cy="18" r="15.9155" fill="none" stroke-width="3.5" class="stroke-slate-100 dark:stroke-slate-800"></circle>
+              <circle id="hm-goal-ring" cx="18" cy="18" r="15.9155" fill="none" stroke-width="3.5" stroke-linecap="round" class="stroke-amber-500" stroke-dasharray="0 100" style="transition: stroke-dasharray .7s ease"></circle>
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center leading-none">
+              <span id="hm-goal-num" class="text-lg font-bold"></span>
+              <span id="hm-goal-den" class="text-[10px] text-slate-400 mt-0.5"></span>
+            </div>
+          </div>
+          <div class="flex-1 min-w-0 space-y-1.5">
+            <div id="hm-goal-msg" class="text-sm font-bold"></div>
+            <div class="text-xs text-slate-500 dark:text-slate-400">🔥 連続学習 <span id="hm-streak" class="font-bold text-amber-600 dark:text-amber-400"></span>日 ・ 復習待ち <span id="hm-due" class="font-bold text-slate-700 dark:text-slate-200"></span>問</div>
+            <label class="text-[11px] text-slate-400 flex items-center gap-1">1日の目標
+              <select id="hm-goal-select" class="bg-transparent border border-slate-300 dark:border-slate-700 rounded px-1 py-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                <option value="5">5問</option>
+                <option value="10">10問</option>
+                <option value="20">20問</option>
+                <option value="30">30問</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <button id="btn-today" class="w-full py-3 bg-amber-500 text-slate-900 rounded-lg text-sm font-bold shadow hover:bg-amber-400 transition"></button>
+      </div>
+
+      <!-- 日本酒マップ -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+        <div class="flex justify-between items-baseline">
+          <h2 class="text-sm font-bold">🗾 日本酒マップ</h2>
+          <span class="text-[11px] text-slate-400">県をタップ</span>
+        </div>
+        <svg id="hm-map" viewBox="0 0 13 12" class="w-full h-auto select-none" role="img" aria-label="産地の制覇状況"></svg>
+        <div id="hm-map-legend" class="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-slate-500 dark:text-slate-400"></div>
+        <div id="hm-map-detail" class="hidden"></div>
+      </div>
+
+      <!-- 科目 -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <div class="flex justify-between items-baseline">
+          <h2 class="text-sm font-bold">📚 科目の進み具合</h2>
+          <span id="hm-overall" class="text-[11px] text-slate-400"></span>
+        </div>
+        <div id="hm-chapters" class="grid grid-cols-2 gap-2"></div>
+      </div>
+
+      <!-- バッジ -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <div class="flex justify-between items-baseline">
+          <h2 class="text-sm font-bold">🏅 バッジ</h2>
+          <span id="hm-badge-count" class="text-[11px] text-slate-400"></span>
+        </div>
+        <div id="hm-badges" class="grid grid-cols-5 gap-2"></div>
+        <p id="hm-badge-detail" class="text-[11px] text-slate-500 dark:text-slate-400 min-h-[2rem] leading-relaxed">バッジをタップすると、手に入れる条件が出ます。</p>
+      </div>
+    </section>
 
     <!-- ==================== 教科書モード ==================== -->
     <section id="sec-textbook" class="hidden space-y-4">
-      <!-- 科目タブ（修了度） -->
-      <div id="tb-chapter-tabs" class="flex gap-2 overflow-x-auto pb-1"></div>
+      <div id="tb-chapter-tabs" class="flex gap-2 overflow-x-auto pb-1 no-scrollbar"></div>
 
-      <!-- 検索・フィルター -->
-      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+      <div class="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-3">
         <div>
-          <label class="block text-xs font-bold text-slate-500 mb-1">分野絞り込み</label>
-          <select id="tb-category" onchange="filterTextbook()" class="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+          <label for="tb-category" class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">分野絞り込み</label>
+          <select id="tb-category" class="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
             <option value="">すべての分野</option>
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-500 mb-1">フリーワード検索</label>
-          <input type="text" id="tb-search" oninput="filterTextbook()" placeholder="キーワードを入力..." class="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+          <label for="tb-search" class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">フリーワード検索</label>
+          <input type="search" id="tb-search" placeholder="キーワードを入力..." class="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
         </div>
-        <div class="flex justify-between items-center pt-1 text-xs text-slate-500">
-          <span>※赤字をタップすると表示/非表示</span>
-          <button onclick="toggleAllRedMasks()" class="text-amber-600 font-bold hover:underline">一括開閉</button>
+        <div class="flex justify-between items-center pt-1 text-xs text-slate-500 dark:text-slate-400 gap-2">
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="tb-hide-understood" class="w-4 h-4 rounded">
+            「わかった」を隠す
+          </label>
+          <div class="flex gap-3">
+            <button id="btn-mask-show" class="text-amber-600 dark:text-amber-400 font-bold">赤字を全部表示</button>
+            <button id="btn-mask-hide" class="text-amber-600 dark:text-amber-400 font-bold">全部隠す</button>
+          </div>
         </div>
       </div>
 
-      <!-- 教科書コンテンツ一覧 -->
       <div id="tb-list" class="space-y-4"></div>
     </section>
 
 
     <!-- ==================== クイズモード ==================== -->
     <section id="sec-quiz" class="hidden space-y-4">
-      <!-- クイズ設定 -->
-      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+      <div id="quiz-setup" class="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-3">
         <!-- モード切替 -->
-        <div class="flex gap-2">
-          <button id="btn-mode-all" onclick="setQuizMode('all')" class="flex-1 py-2 rounded-lg text-xs font-bold border transition bg-amber-500 border-amber-500 text-slate-900 shadow-sm">
-            通常モード
-          </button>
-          <button id="btn-mode-review" onclick="setQuizMode('review')" class="flex-1 py-2 rounded-lg text-xs font-bold border border-slate-300 text-slate-600 bg-slate-50">
-            要復習のみ (<span id="review-count">0</span>)
-          </button>
+        <div class="grid grid-cols-2 gap-2" id="quiz-modes">
+          <button data-mode="all" class="mode-btn py-2 rounded-lg text-xs font-bold border transition">通常</button>
+          <button data-mode="due" class="mode-btn py-2 rounded-lg text-xs font-bold border transition">今日の復習 (<span id="due-count">0</span>)</button>
+          <button data-mode="weak" class="mode-btn py-2 rounded-lg text-xs font-bold border transition">苦手克服 (<span id="weak-count">0</span>)</button>
+          <button data-mode="review" class="mode-btn py-2 rounded-lg text-xs font-bold border transition">要復習 (<span id="review-count">0</span>)</button>
         </div>
-        
-        <!-- 出題フィルター -->
+        <p id="mode-desc" class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed"></p>
+
         <div id="quiz-filter-wrapper" class="space-y-3">
           <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">出題分野</label>
-            <select id="quiz-category" class="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none">
+            <label for="quiz-category" class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">出題分野</label>
+            <select id="quiz-category" class="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm focus:outline-none">
               <option value="">すべての分野</option>
             </select>
           </div>
 
-          <div class="flex items-center gap-2">
-            <input type="checkbox" id="quiz-only-understood" class="w-4 h-4 rounded text-amber-500 focus:ring-amber-500">
-            <label for="quiz-only-understood" class="text-xs font-bold text-slate-700">教科書で「わかった」テーマのみ出題</label>
-          </div>
-
-          <div>
-            <label class="block text-xs font-bold text-slate-500 mb-1">出題問題数</label>
-            <select id="quiz-limit" class="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-sm focus:outline-none">
-              <option value="all">全問</option>
-              <option value="25">25問 (ランダム)</option>
-              <option value="50">50問 (ランダム)</option>
-            </select>
-          </div>
-
-          <button onclick="startQuizSession()" class="w-full py-2.5 bg-amber-500 text-slate-900 rounded-lg text-sm font-bold shadow hover:bg-amber-400 transition">
-            クイズを開始する
-          </button>
+          <label class="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input type="checkbox" id="quiz-only-understood" class="w-4 h-4 rounded">
+            教科書で「わかった」テーマのみ出題
+          </label>
+          <label class="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input type="checkbox" id="quiz-unanswered-first" class="w-4 h-4 rounded" checked>
+            未回答の問題を優先して出題
+          </label>
         </div>
+
+        <div>
+          <label for="quiz-limit" class="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">出題問題数</label>
+          <select id="quiz-limit" class="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm focus:outline-none">
+            <option value="all">全問</option>
+            <option value="10">10問</option>
+            <option value="25">25問</option>
+            <option value="50">50問</option>
+          </select>
+        </div>
+
+        <button id="btn-start-quiz" class="w-full py-2.5 bg-amber-500 text-slate-900 rounded-lg text-sm font-bold shadow hover:bg-amber-400 transition">
+          クイズを開始する
+        </button>
+      </div>
+
+      <!-- テーマ指定中の表示 -->
+      <div id="quiz-theme-banner" class="hidden text-xs bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 rounded-lg px-3 py-2 flex justify-between items-center gap-2">
+        <span id="quiz-theme-label"></span>
+        <button id="btn-clear-theme" class="font-bold underline whitespace-nowrap">解除</button>
       </div>
 
       <!-- クイズカード -->
-      <div id="quiz-card" class="hidden bg-white p-5 rounded-xl shadow-sm border border-slate-200 space-y-4">
-        <!-- プログレス・カテゴリ -->
-        <div class="flex justify-between items-center border-b pb-2 text-xs text-slate-500">
-          <span id="quiz-cat-label" class="font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded">カテゴリ</span>
-          <div class="flex items-center gap-3">
-            <span id="quiz-stats" class="text-[11px] text-slate-400">通算正解: 0/0</span>
-            <span id="quiz-progress" class="font-semibold text-slate-700">0 / 0</span>
+      <div id="quiz-card" class="hidden bg-white dark:bg-slate-900 p-5 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-4">
+        <div>
+          <div class="flex justify-between items-center pb-2 text-xs text-slate-500 dark:text-slate-400 gap-2">
+            <span id="quiz-cat-label" class="font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 px-2 py-0.5 rounded truncate"></span>
+            <div class="flex items-center gap-3 whitespace-nowrap">
+              <span id="quiz-stats" class="text-[11px] text-slate-400"></span>
+              <span id="quiz-progress" class="font-semibold text-slate-700 dark:text-slate-300"></span>
+            </div>
+          </div>
+          <div class="h-1 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+            <div id="quiz-progress-bar" class="h-full bg-amber-500 transition-all" style="width:0%"></div>
           </div>
         </div>
 
-        <!-- 問題文 -->
-        <div id="quiz-question" class="text-base font-bold text-slate-800 leading-relaxed min-h-[3rem]">
-          問題文
-        </div>
+        <div id="quiz-question" class="text-base font-bold text-slate-800 dark:text-slate-100 leading-relaxed min-h-[3rem]"></div>
 
-        <!-- 選択肢 -->
-        <div id="quiz-options" class="space-y-2.5 pt-2"></div>
+        <div id="quiz-options" class="space-y-2.5 pt-1"></div>
 
-        <!-- 解答・解説エリア -->
-        <div id="quiz-explanation-box" class="hidden space-y-3 pt-3 border-t">
+        <div id="quiz-explanation-box" class="hidden space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800">
           <div id="quiz-result" class="text-center font-bold text-lg"></div>
-          <div class="bg-slate-50 p-3 rounded-lg border text-sm space-y-1">
-            <div class="font-bold text-xs text-slate-400">【正解】<span id="quiz-correct-ans" class="text-slate-800"></span></div>
+          <div id="quiz-reward" class="text-center text-xs font-bold text-amber-600 dark:text-amber-400"></div>
+          <div id="quiz-srs-note" class="text-center text-[11px] text-slate-500 dark:text-slate-400"></div>
+          <div class="bg-slate-50 dark:bg-slate-800 p-3 rounded-lg border border-slate-200 dark:border-slate-700 text-sm space-y-1">
+            <div class="font-bold text-xs text-slate-400">【正解】<span id="quiz-correct-ans" class="text-slate-800 dark:text-slate-100"></span></div>
             <div class="font-bold text-xs text-slate-400 mt-1">【解説】</div>
-            <div id="quiz-explanation-text" class="text-slate-700 leading-relaxed"></div>
+            <div id="quiz-explanation-text" class="text-slate-700 dark:text-slate-300 leading-relaxed"></div>
           </div>
           <div class="text-center">
-            <button id="btn-view-textbook" class="hidden text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg transition border border-blue-200">
+            <button id="btn-view-textbook" class="hidden text-xs font-bold text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 px-3 py-1.5 rounded-lg transition border border-blue-200 dark:border-blue-800">
               📖 教科書のこの単元を見る
             </button>
           </div>
         </div>
 
-        <!-- 下部アクションボタン -->
-        <div class="flex justify-between items-center pt-2 border-t">
-          <label class="flex items-center gap-2 cursor-pointer text-sm font-semibold text-slate-600">
-            <input type="checkbox" id="quiz-review-checkbox" onchange="toggleReviewCurrentQuestion()" class="w-5 h-5 rounded text-amber-500 focus:ring-amber-500">
-            要復習に登録
+        <div class="flex justify-between items-center pt-2 border-t border-slate-200 dark:border-slate-800 gap-2">
+          <label class="flex items-center gap-2 cursor-pointer text-sm font-semibold text-slate-600 dark:text-slate-300">
+            <input type="checkbox" id="quiz-review-checkbox" class="w-5 h-5 rounded">
+            要復習
           </label>
-          <div class="flex flex-col items-end gap-1">
-            <button id="btn-next-quiz" onclick="nextQuestion()" class="px-5 py-2.5 bg-slate-900 text-white rounded-lg text-sm font-bold shadow hover:bg-slate-800 transition">
+          <div class="flex items-center gap-2">
+            <button id="btn-quit-quiz" class="px-3 py-2.5 text-xs font-bold text-slate-500 dark:text-slate-400">中断</button>
+            <button id="btn-next-quiz" class="px-5 py-2.5 bg-slate-900 dark:bg-amber-500 dark:text-slate-900 text-white rounded-lg text-sm font-bold shadow disabled:opacity-40 transition" disabled>
               次の問題 ➔
             </button>
-            <span id="quiz-category-count" class="text-[10px] text-slate-400"></span>
           </div>
         </div>
+        <p class="hidden sm:block text-[10px] text-slate-400 text-center">キーボード: 1〜4 / A〜D で解答、Enter で次へ</p>
       </div>
 
-      <!-- 終了・復習カード -->
-      <div id="quiz-summary" class="hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200 text-center space-y-4">
-        <h3 class="text-lg font-bold text-slate-800">クイズ終了！</h3>
-        <p id="quiz-summary-score" class="text-base font-semibold text-amber-600"></p>
-        <div class="flex gap-2 justify-center pt-2">
-          <button id="btn-review-wrong" onclick="startWrongReview()" class="hidden px-4 py-2 bg-rose-500 text-white font-bold rounded-lg text-sm shadow hover:bg-rose-600">
-            間違えた問題を復習
-          </button>
-          <button onclick="initQuiz()" class="px-4 py-2 bg-slate-200 text-slate-700 font-bold rounded-lg text-sm hover:bg-slate-300">
-            条件を変えて再挑戦
-          </button>
+      <!-- 終了カード -->
+      <div id="quiz-summary" class="hidden bg-white dark:bg-slate-900 p-6 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 text-center space-y-4">
+        <h3 class="text-lg font-bold">クイズ終了！</h3>
+        <p id="quiz-summary-score" class="text-base font-semibold text-amber-600 dark:text-amber-400"></p>
+        <p id="quiz-summary-streak" class="text-xs text-slate-500 dark:text-slate-400"></p>
+        <div id="quiz-summary-reward" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900 rounded-lg p-3 text-xs text-amber-900 dark:text-amber-100 space-y-1"></div>
+        <div class="flex flex-wrap gap-2 justify-center pt-2">
+          <button id="btn-summary-home" class="px-4 py-2 bg-amber-500 text-slate-900 font-bold rounded-lg text-sm shadow">🗾 マップを見る</button>
+          <button id="btn-review-wrong" class="hidden px-4 py-2 bg-rose-500 text-white font-bold rounded-lg text-sm shadow hover:bg-rose-600"></button>
+          <button id="btn-back-setup" class="px-4 py-2 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-lg text-sm">条件を変えて再挑戦</button>
         </div>
       </div>
 
-      <!-- 該当なし表示 -->
-      <div id="quiz-empty" class="hidden bg-white p-8 rounded-xl shadow-sm border border-slate-200 text-center space-y-2">
-        <p class="text-slate-500 font-semibold">該当する問題がありません。</p>
-        <p class="text-xs text-slate-400">「わかった」テーマの登録状態やフィルター条件をご確認ください。</p>
-      </div>
+      <div id="quiz-empty" class="hidden text-center py-8 text-slate-400 text-sm bg-white dark:bg-slate-900 rounded-xl border border-dashed border-slate-300 dark:border-slate-700"></div>
     </section>
 
+
+    <!-- ==================== 成績 ==================== -->
+    <section id="sec-stats" class="hidden space-y-4">
+      <div class="grid grid-cols-3 gap-2">
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-center">
+          <div class="text-[10px] font-bold text-slate-400">連続学習</div>
+          <div class="text-2xl font-bold text-amber-600 dark:text-amber-400"><span id="st-streak">0</span><span class="text-xs ml-0.5">日</span></div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-center">
+          <div class="text-[10px] font-bold text-slate-400">今日の解答</div>
+          <div class="text-2xl font-bold"><span id="st-today">0</span><span class="text-xs ml-0.5">問</span></div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-center">
+          <div class="text-[10px] font-bold text-slate-400">通算正答率</div>
+          <div class="text-2xl font-bold"><span id="st-accuracy">-</span><span class="text-xs ml-0.5">%</span></div>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+        <div class="flex justify-between items-baseline">
+          <h2 class="text-sm font-bold">問題の定着度</h2>
+          <span class="text-[11px] text-slate-400">全<span id="st-total-q">0</span>問</span>
+        </div>
+        <div id="st-mastery-bar" class="flex h-3 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800"></div>
+        <div id="st-mastery-legend" class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400"></div>
+        <button id="btn-go-due" class="w-full mt-1 py-2 rounded-lg text-xs font-bold bg-amber-500 text-slate-900 hidden"></button>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+        <h2 class="text-sm font-bold">直近14日の解答数</h2>
+        <div id="st-activity" class="flex items-end gap-1 h-24"></div>
+        <div class="flex justify-between text-[10px] text-slate-400"><span id="st-activity-start"></span><span>今日</span></div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <h2 class="text-sm font-bold">分野別の正答率 <span class="text-[11px] font-normal text-slate-400">（低い順・タップで出題）</span></h2>
+        <div id="st-categories" class="space-y-2.5"></div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <h2 class="text-sm font-bold">学習データ</h2>
+        <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">学習記録はこの端末のブラウザに保存されています。機種変更や別の端末で続けたいときは、書き出したファイルを読み込んでください。</p>
+        <div class="flex flex-wrap gap-2">
+          <button id="btn-export" class="px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">書き出し</button>
+          <label class="px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
+            読み込み<input type="file" id="input-import" accept="application/json,.json" class="hidden">
+          </label>
+          <button id="btn-reset" class="px-3 py-2 rounded-lg text-xs font-bold text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 ml-auto">記録をリセット</button>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <!-- お知らせ（バッジ獲得・制覇・称号アップ） -->
+  <div id="toasts" class="fixed top-16 inset-x-0 z-[60] flex flex-col items-center gap-2 pointer-events-none px-4"></div>
 
   <script>
     const URL_TEXTBOOK = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT8STNnis4U7viSaHh2wTOCfjaQecGRzq0tvGjz3wHRKlT0xP-gByZXnairONy-F2updDLJBsqQlf62/pub?gid=0&single=true&output=csv";
     const URL_QUIZ = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT8STNnis4U7viSaHh2wTOCfjaQecGRzq0tvGjz3wHRKlT0xP-gByZXnairONy-F2updDLJBsqQlf62/pub?gid=1389170330&single=true&output=csv";
-
-    let textbookData = [];
-    let quizData = [];
 
     // SAKE DIPLOMA 公式教本（第4版）の7科目
     const CHAPTERS = [
@@ -226,123 +398,721 @@
       { key: '日本酒と料理の相性', emoji: '🍱', label: '料理' },
       { key: '焼酎', emoji: '🥃', label: '焼酎' },
     ];
+
+    // 間隔反復（ライトナー方式）: 正解するごとに次の出題までの日数が延びる
+    const SRS_INTERVALS = [0, 1, 3, 7, 14, 30]; // box 0〜5
+    const MASTERED_BOX = 4;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    /* ==================== 保存データ ==================== */
+    const store = {
+      get(key, fallback) {
+        try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+        catch { return fallback; }
+      },
+      set(key, value) {
+        try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn(e); }
+      }
+    };
+
+    let textbookData = [];
+    let quizData = [];
+    let reviewIds = store.get('sake_review_ids', []);
+    // 「わかった」にした教科書の id（Textbook の id 列）。テーマ名を直しても記録が外れない
+    let understoodIds = store.get('sake_understood_ids', []);
+    // { qId: { correct, wrong, box, due, last, streak } }
+    let quizStats = store.get('sake_quiz_stats', {});
+    // { 'YYYY-MM-DD': { answered, correct } }
+    let activity = store.get('sake_activity', {});
+
     let currentChapter = '';
-
-    // LocalStorage States
-    let reviewIds = JSON.parse(localStorage.getItem('sake_review_ids') || '[]');
-    let understoodThemes = JSON.parse(localStorage.getItem('sake_understood_themes') || '[]');
-    let quizStats = JSON.parse(localStorage.getItem('sake_quiz_stats') || '{}'); // { qId: { correct: 0, wrong: 0 } }
-
-    // Session Quiz State
+    let currentQuizMode = 'all';
+    let currentQuizTheme = '';
     let currentQuizList = [];
     let currentQuizIndex = 0;
     let sessionWrongList = [];
-    let currentQuizMode = 'all';
+    let answered = false;
 
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function shuffle(arr) {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function todayKey(d = new Date()) {
+      const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+    function startOfToday() { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
+    function endOfToday() { return startOfToday() + DAY_MS - 1; }
+
+    /* ==================== データ項目の取り出し ==================== */
+    const tb = {
+      id: i => String(i.id || i.ID || tb.title(i)),
+      title: i => i.テーマ || i.title || '無題',
+      content: i => i.本文 || i.content || '',
+      cat: i => i.分野 || i.category || '全般',
+      url: i => i.URL || i.url || '',
+      chapter: i => i.chapter || '',
+    };
+    const qz = {
+      id: q => String(q.id || q._idx),
+      cat: q => q.分野 || q.category || '全般',
+      theme: q => q.テーマ || q.theme || '',
+      chapter: q => q.chapter || '',
+      question: q => q.問題 || q.question || '',
+      option: (q, k) => q[`選択肢${k}`] || q[`option${k}`] || q[k] || '',
+      answer: q => (q.正解 || q.answer || '').toString().trim().toUpperCase(),
+      explanation: q => q.解説 || q.explanation || '解説はありません。',
+    };
+
+    /* ==================== 間隔反復ロジック ==================== */
+    function getStat(qId) {
+      const s = quizStats[qId] || {};
+      return { correct: s.correct || 0, wrong: s.wrong || 0, box: s.box ?? null, due: s.due ?? null, last: s.last ?? null, streak: s.streak || 0 };
+    }
+
+    const isUnderstood = (item) => understoodIds.includes(tb.id(item));
+    // クイズの theme は教科書の title とつながっているので、クイズ側の絞り込みには title を使う
+    const understoodTitles = () => new Set(textbookData.filter(isUnderstood).map(tb.title));
+
+    // v2 までは「わかった」をテーマ名（title）で保存していた。その記録を id に移す。
+    // 誤字修正で名前が変わった3テーマは、新しい名前に読み替えてから照合する。
+    const RENAMED_THEMES = {
+      '山口県：杜氏を置かず、データだけで世界を獲った「獅祢」': '山口県：杜氏を置かず、データだけで世界を獲った「獺祭」',
+      '佐賀県：無名の蔵が世界一になった「鏋島」の奇跡': '佐賀県：無名の蔵が世界一になった「鍋島」の奇跡',
+      '熊本県：焼酔王国が生んだ、吟醸酒を支える「熊本酵母」': '熊本県：焼酎王国が生んだ、吟醸酒を支える「熊本酵母」',
+    };
+    // titles を id に移し、教科書に見つからなかった名前を返す（それは旧キーに残し、次回また試す）
+    function migrateUnderstood(titles) {
+      if (!titles.length || !textbookData.length) return titles;
+      const idByTitle = new Map(textbookData.map(i => [tb.title(i), tb.id(i)]));
+      const left = [];
+      titles.forEach(t => {
+        const id = idByTitle.get(RENAMED_THEMES[t] || t);
+        if (id) { if (!understoodIds.includes(id)) understoodIds.push(id); }
+        else left.push(t);
+      });
+      store.set('sake_understood_ids', understoodIds);
+      return left;
+    }
+    function migrateLegacyUnderstood() {
+      const legacy = store.get('sake_understood_themes', []);
+      if (!legacy.length) return;
+      const left = migrateUnderstood(legacy);
+      if (left.length) store.set('sake_understood_themes', left);
+      else localStorage.removeItem('sake_understood_themes');
+    }
+
+    // 旧バージョンの記録（correct/wrong のみ）から box と due を推定する
+    function migrateStats() {
+      let changed = false;
+      Object.entries(quizStats).forEach(([id, s]) => {
+        if (s.box == null) {
+          const total = (s.correct || 0) + (s.wrong || 0);
+          if (total === 0) return;
+          const box = s.wrong >= s.correct ? 0 : Math.min(2, s.correct - s.wrong);
+          quizStats[id] = { ...s, box, due: Date.now(), streak: 0 };
+          changed = true;
+        }
+      });
+      if (changed) store.set('sake_quiz_stats', quizStats);
+    }
+
+    function recordAnswer(qId, isCorrect) {
+      const s = getStat(qId);
+      const now = Date.now();
+      if (isCorrect) {
+        s.correct += 1;
+        s.streak += 1;
+        s.box = Math.min((s.box ?? 0) + 1, SRS_INTERVALS.length - 1);
+      } else {
+        s.wrong += 1;
+        s.streak = 0;
+        s.box = 0;
+      }
+      // 日単位でスケジュール（box 0 は今日中にもう一度）
+      s.due = s.box === 0 ? now : startOfToday() + SRS_INTERVALS[s.box] * DAY_MS;
+      s.last = now;
+      quizStats[qId] = s;
+      store.set('sake_quiz_stats', quizStats);
+
+      const key = todayKey();
+      const a = activity[key] || { answered: 0, correct: 0 };
+      a.answered += 1;
+      if (isCorrect) a.correct += 1;
+      activity[key] = a;
+      store.set('sake_activity', activity);
+      return s;
+    }
+
+    const isAnswered = (qId) => { const s = getStat(qId); return s.correct + s.wrong > 0; };
+    const isDue = (qId) => { const s = getStat(qId); return s.due != null && s.due <= endOfToday(); };
+    const isWeak = (qId) => {
+      const s = getStat(qId);
+      const total = s.correct + s.wrong;
+      return total > 0 && (s.box === 0 || s.correct / total < 0.6);
+    };
+
+    function calcStreak() {
+      let streak = 0;
+      const d = new Date();
+      // 今日まだ解いていなければ昨日から数える
+      if (!activity[todayKey(d)]) d.setDate(d.getDate() - 1);
+      while (activity[todayKey(d)]) {
+        streak++;
+        d.setDate(d.getDate() - 1);
+      }
+      return streak;
+    }
+
+    /* ==================== ゲーム要素：進み具合・称号・バッジ ==================== */
+    // テーマの達成度（0〜1）：「わかった」が3割、そのテーマのクイズの定着度が7割
+    function themeProgress(item) {
+      const title = tb.title(item);
+      const qs = quizData.filter(q => qz.theme(q) === title);
+      const read = isUnderstood(item) ? 1 : 0;
+      if (!qs.length) return read;
+      const m = qs.reduce((a, q) => a + Math.min(getStat(qz.id(q)).box ?? 0, MASTERED_BOX), 0) / (qs.length * MASTERED_BOX);
+      return 0.3 * read + 0.7 * m;
+    }
+    // 地図の塗り段階：0 未着手 / 1〜3 途中 / 4 制覇
+    const progressLevel = (p) => p >= 1 ? 4 : p >= 2 / 3 ? 3 : p >= 1 / 3 ? 2 : p > 0 ? 1 : 0;
+    const LEVEL_LABEL = ['未着手', '学習中', '半分', 'あと少し', '制覇'];
+
+    // 教科書の title の先頭「兵庫県：」から県を読み取る（データの取り決めは変えない）
+    function prefOf(item) {
+      const m = tb.title(item).match(/^(北海道|.{2,3}?[都府県])\s*[：:]/);
+      return m ? (m[1] === '北海道' ? '北海道' : m[1].replace(/[都府県]$/, '')) : null;
+    }
+    const prefFullName = (p) => p === '北海道' ? p : p === '東京' ? '東京都' : (p === '京都' || p === '大阪') ? p + '府' : p + '県';
+
+    // 都道府県のタイル地図（名前, 列, 行, 幅, 高さ）
+    const PREF_TILES = [
+      ['北海道', 11, 0, 2, 2], ['青森', 12, 2], ['秋田', 11, 3], ['岩手', 12, 3], ['山形', 11, 4], ['宮城', 12, 4],
+      ['福井', 7, 5], ['石川', 8, 5], ['富山', 9, 5], ['新潟', 10, 5], ['福島', 11, 5],
+      ['島根', 3, 6], ['鳥取', 4, 6], ['兵庫', 5, 6], ['京都', 6, 6], ['滋賀', 7, 6], ['岐阜', 8, 6], ['長野', 9, 6], ['群馬', 10, 6], ['栃木', 11, 6],
+      ['山口', 2, 7], ['広島', 3, 7], ['岡山', 4, 7], ['大阪', 5, 7], ['奈良', 6, 7], ['三重', 7, 7], ['愛知', 8, 7], ['山梨', 9, 7], ['埼玉', 10, 7], ['茨城', 11, 7],
+      ['佐賀', 0, 8], ['福岡', 1, 8], ['愛媛', 3, 8], ['香川', 4, 8], ['和歌山', 5, 8], ['静岡', 9, 8], ['東京', 10, 8], ['千葉', 11, 8],
+      ['長崎', 0, 9], ['熊本', 1, 9], ['大分', 2, 9], ['高知', 3, 9], ['徳島', 4, 9], ['神奈川', 10, 9],
+      ['鹿児島', 1, 10], ['宮崎', 2, 10],
+      ['沖縄', 0, 11],
+    ];
+    // 塗りの色（Tailwind のクラスは文字列を連結せず、完全な形で書くこと：tools/build-css が拾えるように）
+    const TILE_CLASS = [
+      'fill-white stroke-amber-300 dark:fill-slate-800 dark:stroke-amber-800',
+      'fill-amber-100 stroke-amber-300 dark:fill-amber-950 dark:stroke-amber-800',
+      'fill-amber-200 stroke-amber-400 dark:fill-amber-900 dark:stroke-amber-700',
+      'fill-amber-300 stroke-amber-500 dark:fill-amber-700 dark:stroke-amber-600',
+      'fill-amber-500 stroke-amber-600 dark:fill-amber-500 dark:stroke-amber-300',
+    ];
+    const TILE_NONE = 'fill-slate-100 stroke-slate-100 dark:fill-slate-800/40 dark:stroke-slate-800/40';
+    const TILE_TEXT = ['fill-slate-600 dark:fill-amber-100', 'fill-slate-700 dark:fill-amber-100', 'fill-slate-700 dark:fill-amber-50', 'fill-slate-800 dark:fill-white', 'fill-slate-900 dark:fill-slate-900'];
+    const TILE_TEXT_NONE = 'fill-slate-300 dark:fill-slate-600';
+
+    // 酒蔵の職位にちなんだ称号
+    const RANKS = [
+      { xp: 0, name: '追い回し', icon: '🧹', desc: '蔵に入ったばかりの見習い。雑用をこなしながら酒造りを覚える。' },
+      { xp: 150, name: '釜屋', icon: '🔥', desc: '米を蒸す釜と甑（こしき）を任される係。' },
+      { xp: 400, name: '麹屋', icon: '🌾', desc: '酒造りの要、麹づくりの責任者。「代師（だいし）」とも呼ばれる。' },
+      { xp: 800, name: '酛屋', icon: '🧪', desc: '酒母（酛）づくりの責任者。' },
+      { xp: 1400, name: '頭', icon: '📋', desc: '杜氏の右腕として蔵人をまとめる「かしら」。' },
+      { xp: 2200, name: '杜氏', icon: '🍶', desc: '蔵の酒造りすべてを担う最高責任者。' },
+      { xp: 3200, name: '名杜氏', icon: '👑', desc: 'その名で酒が売れる、誰もが認める造りの名人。' },
+    ];
+    const XP_CORRECT = 10, XP_WRONG = 3, XP_UNDERSTOOD = 20;
+    function totalXp() {
+      let xp = understoodIds.length * XP_UNDERSTOOD;
+      Object.values(quizStats).forEach(s => { xp += (s.correct || 0) * XP_CORRECT + (s.wrong || 0) * XP_WRONG; });
+      return xp;
+    }
+    function rankIndex(xp) { let i = 0; RANKS.forEach((r, k) => { if (xp >= r.xp) i = k; }); return i; }
+
+    let dailyGoal = store.get('sake_daily_goal', 10);
+    let bestCombo = store.get('sake_best_combo', 0);
+    let sessionCombo = 0;
+    let sessionXp = 0;
+    let sessionEvents = [];
+    let selectedPref = null;
+
+    function progressSnapshot() {
+      const themes = textbookData.map(i => ({ item: i, id: tb.id(i), pref: prefOf(i), chapter: tb.chapter(i), p: themeProgress(i) }));
+      const prefs = {};
+      themes.filter(t => t.pref).forEach(t => { (prefs[t.pref] = prefs[t.pref] || []).push(t); });
+      const prefP = Object.fromEntries(Object.entries(prefs).map(([k, ts]) => [k, ts.reduce((a, t) => a + t.p, 0) / ts.length]));
+      const chapters = CHAPTERS.filter(c => c.key).map(c => {
+        const ts = themes.filter(t => t.chapter === c.key);
+        return { ...c, total: ts.length, done: ts.filter(t => t.p >= 1).length, p: ts.length ? ts.reduce((a, t) => a + t.p, 0) / ts.length : 0 };
+      });
+      const overall = themes.length ? themes.reduce((a, t) => a + t.p, 0) / themes.length : 0;
+      return { themes, prefs, prefP, chapters, overall };
+    }
+
+    const BADGES = [
+      { id: 'first', icon: '🍶', name: 'はじめの一献', desc: '初めてクイズに正解する', test: c => c.correct >= 1 },
+      { id: 'ans50', icon: '📝', name: '五十問稽古', desc: '通算50問に解答する', test: c => c.answers >= 50 },
+      { id: 'ans300', icon: '📚', name: '三百問修行', desc: '通算300問に解答する', test: c => c.answers >= 300 },
+      { id: 'combo5', icon: '⚡', name: '五連正解', desc: '5問続けて正解する', test: c => c.bestCombo >= 5 },
+      { id: 'combo10', icon: '🌟', name: '十連正解', desc: '10問続けて正解する', test: c => c.bestCombo >= 10 },
+      { id: 'streak3', icon: '🔥', name: '三日坊主卒業', desc: '3日続けて学習する', test: c => c.streak >= 3 },
+      { id: 'streak7', icon: '🗓️', name: '一週間皆勤', desc: '7日続けて学習する', test: c => c.streak >= 7 },
+      { id: 'streak30', icon: '🏯', name: '寒造り完走', desc: '30日続けて学習する', test: c => c.streak >= 30 },
+      { id: 'goal7', icon: '🎯', name: '目標達成7日', desc: '1日の目標を通算7日達成する', test: c => c.goalDays >= 7 },
+      { id: 'pref1', icon: '🗾', name: 'はじめての制覇', desc: '日本酒マップの県を1つ制覇する', test: c => c.prefDone >= 1 },
+      { id: 'prefAll', icon: '🚩', name: '全国行脚', desc: '教科書にある県をすべて制覇する', test: c => c.prefTotal > 0 && c.prefDone >= c.prefTotal },
+      { id: 'chapter', icon: '🎓', name: '一科目修了', desc: '7科目のどれか1つを制覇する', test: c => c.chapterDone >= 1 },
+      { id: 'reader', icon: '📖', name: '教本読破', desc: '教科書の全テーマを「わかった」にする', test: c => c.themeTotal > 0 && c.understood >= c.themeTotal },
+      { id: 'master', icon: '🏆', name: '免許皆伝', desc: 'すべての問題を定着させる', test: c => c.qTotal > 0 && c.mastered >= c.qTotal },
+    ];
+    function badgeContext(snap) {
+      let answers = 0, correct = 0;
+      Object.values(quizStats).forEach(s => { answers += (s.correct || 0) + (s.wrong || 0); correct += s.correct || 0; });
+      const ids = quizData.map(qz.id);
+      return {
+        answers, correct, bestCombo, streak: calcStreak(),
+        goalDays: Object.values(activity).filter(a => a.answered >= dailyGoal).length,
+        prefDone: Object.values(snap.prefP).filter(p => p >= 1).length,
+        prefTotal: Object.keys(snap.prefP).length,
+        chapterDone: snap.chapters.filter(c => c.total && c.done === c.total).length,
+        understood: textbookData.filter(isUnderstood).length, themeTotal: textbookData.length,
+        mastered: ids.filter(id => (getStat(id).box ?? -1) >= MASTERED_BOX).length, qTotal: ids.length,
+      };
+    }
+    const earnedBadges = (snap) => { const c = badgeContext(snap); return BADGES.filter(b => b.test(c)).map(b => b.id); };
+
+    // 新しく手に入れたバッジ・制覇したテーマ・上がった称号を調べて知らせる。
+    // quiet: 記録だけして知らせない（初回起動や記録の読み込み時）
+    function checkProgress(quiet = false) {
+      if (!textbookData.length && !quizData.length) return;
+      const snap = progressSnapshot();
+      const events = [];
+
+      const seenBadges = store.get('sake_badges', null);
+      const nowBadges = earnedBadges(snap);
+      if (seenBadges) nowBadges.filter(id => !seenBadges.includes(id)).forEach(id => {
+        const b = BADGES.find(x => x.id === id);
+        events.push({ icon: b.icon, text: `バッジ「${b.name}」を手に入れた！`, big: true });
+      });
+      store.set('sake_badges', [...new Set([...(seenBadges || []), ...nowBadges])]);
+
+      const seenConq = store.get('sake_conquered', null);
+      const nowConq = snap.themes.filter(t => t.p >= 1).map(t => t.id);
+      if (seenConq) snap.themes.filter(t => t.p >= 1 && !seenConq.includes(t.id)).forEach(t => {
+        events.push({ icon: '👑', text: t.pref ? `${prefFullName(t.pref)}を制覇！` : `「${tb.title(t.item)}」を制覇！`, big: true });
+      });
+      store.set('sake_conquered', [...new Set([...(seenConq || []), ...nowConq])]);
+
+      const seenRank = store.get('sake_rank_seen', null);
+      const r = rankIndex(totalXp());
+      if (seenRank != null && r > seenRank) events.push({ icon: RANKS[r].icon, text: `称号が「${RANKS[r].name}」に上がった！`, big: true });
+      if (seenRank == null || r > seenRank) store.set('sake_rank_seen', r);
+
+      if (quiet) return;
+      // 一度に出すお知らせは3件まで。残りはまとめて1件にする
+      const shown = events.length > 3 ? events.slice(0, 2) : events;
+      shown.forEach(showToast);
+      if (events.length > 3) showToast({ icon: '🎊', text: `ほかに ${events.length - 2}件 の達成があります（クイズ結果・ホームで確認）` });
+      sessionEvents.push(...events);
+      if (events.some(e => e.big)) celebrate();
+    }
+
+    function showToast({ icon, text }) {
+      const t = document.createElement('div');
+      t.className = 'toast pointer-events-auto max-w-sm w-full bg-slate-900 dark:bg-slate-800 text-white text-sm font-bold rounded-xl shadow-lg border border-amber-500/60 px-4 py-3 flex items-center gap-3';
+      t.innerHTML = `<span class="text-2xl">${icon}</span><span class="flex-1">${esc(text)}</span>`;
+      t.addEventListener('click', () => t.remove());
+      $('toasts').appendChild(t);
+      setTimeout(() => { t.style.transition = 'opacity .4s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 400); }, 3500);
+    }
+
+    function celebrate() {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      // 画面の外にはみ出してスクロールが出ないよう、紙吹雪は画面サイズの枠の中に入れる
+      let fx = document.getElementById('fx');
+      if (!fx) {
+        fx = document.createElement('div');
+        fx.id = 'fx';
+        fx.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:100';
+        document.body.appendChild(fx);
+      }
+      const pieces = ['🍶', '✨', '🌸', '🎉', '⭐'];
+      for (let i = 0; i < 18; i++) {
+        const s = document.createElement('span');
+        s.className = 'burst';
+        s.style.position = 'absolute';
+        s.textContent = pieces[i % pieces.length];
+        s.style.left = '50%'; s.style.top = '35%';
+        const ang = Math.random() * Math.PI * 2, dist = 90 + Math.random() * 120;
+        s.style.setProperty('--dx', `${Math.cos(ang) * dist}px`);
+        s.style.setProperty('--dy', `${Math.sin(ang) * dist + 60}px`);
+        s.style.setProperty('--r', `${Math.random() * 360 - 180}deg`);
+        fx.appendChild(s);
+        setTimeout(() => s.remove(), 1300);
+      }
+    }
+
+    /* ==================== ホーム ==================== */
+    function renderHome() {
+      const snap = progressSnapshot();
+
+      // 称号
+      const xp = totalXp();
+      const r = rankIndex(xp), rank = RANKS[r], next = RANKS[r + 1];
+      $('hm-rank').textContent = rank.name;
+      $('hm-rank-icon').textContent = rank.icon;
+      $('hm-rank-desc').textContent = rank.desc;
+      $('hm-xp').textContent = `${xp.toLocaleString()} XP`;
+      $('hm-xp-bar').style.width = next ? `${(xp - rank.xp) / (next.xp - rank.xp) * 100}%` : '100%';
+      $('hm-xp-next').textContent = next ? `次の称号「${next.name}」まで あと ${next.xp - xp} XP` : '最高位に到達しました';
+
+      // 今日の目標
+      const today = activity[todayKey()]?.answered || 0;
+      const due = quizData.map(qz.id).filter(isDue).length;
+      $('hm-goal-select').value = String(dailyGoal);
+      $('hm-goal-num').textContent = today;
+      $('hm-goal-den').textContent = `/ ${dailyGoal}問`;
+      $('hm-goal-ring').setAttribute('stroke-dasharray', `${Math.min(100, today / dailyGoal * 100)} 100`);
+      $('hm-goal-ring').classList.toggle('stroke-emerald-500', today >= dailyGoal);
+      $('hm-goal-ring').classList.toggle('stroke-amber-500', today < dailyGoal);
+      $('hm-goal-msg').textContent = today >= dailyGoal ? '🎉 今日の目標を達成！' : today ? `あと ${dailyGoal - today}問で今日の目標` : '今日の一杯、始めましょう';
+      $('hm-streak').textContent = calcStreak();
+      $('hm-due').textContent = due;
+      $('btn-today').textContent = today >= dailyGoal ? 'もう少し解く（5問）'
+        : due ? `今日の学習をはじめる（復習${due}問から）` : `今日の学習をはじめる（${dailyGoal - today}問）`;
+
+      renderMap(snap);
+
+      // 科目
+      $('hm-overall').textContent = `全体 ${Math.round(snap.overall * 100)}%`;
+      $('hm-chapters').innerHTML = snap.chapters.map(c => `
+        <button data-chapter="${esc(c.key)}" class="text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 hover:border-amber-400 transition space-y-1.5 ${c.total ? '' : 'opacity-50'}">
+          <div class="flex justify-between items-center text-xs font-bold">
+            <span>${c.emoji} ${esc(c.label)}</span>
+            <span class="${c.total && c.done === c.total ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'}">${c.total && c.done === c.total ? '👑' : Math.round(c.p * 100) + '%'}</span>
+          </div>
+          <div class="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden"><div class="h-full bg-amber-500 transition-all duration-700" style="width:${c.p * 100}%"></div></div>
+          <div class="text-[10px] text-slate-400">${c.total ? `制覇 ${c.done}/${c.total}テーマ` : 'まだ教科書にありません'}</div>
+        </button>`).join('');
+
+      // バッジ
+      const owned = store.get('sake_badges', []);
+      $('hm-badge-count').textContent = `${owned.length}/${BADGES.length}`;
+      $('hm-badges').innerHTML = BADGES.map(b => {
+        const has = owned.includes(b.id);
+        return `<button data-badge="${b.id}" class="aspect-square rounded-lg flex items-center justify-center text-2xl border transition ${has
+          ? 'bg-amber-50 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700'
+          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 grayscale opacity-40'}" aria-label="${esc(b.name)}">${has ? b.icon : '？'}</button>`;
+      }).join('');
+    }
+
+    function renderMap(snap) {
+      const svg = $('hm-map');
+      const seen = store.get('sake_map_seen', {});
+      const nowLevels = {};
+      const recorded = Object.keys(snap.prefP);
+      const doneCount = recorded.filter(p => snap.prefP[p] >= 1).length;
+
+      let html = `
+        <text x="0.1" y="0.75" font-size="0.5" font-weight="700" class="fill-slate-500 dark:fill-slate-400">産地の制覇</text>
+        <text x="0.1" y="2.05" font-size="1.3" font-weight="800" class="fill-amber-500">${doneCount}<tspan font-size="0.6" class="fill-slate-400"> / ${recorded.length}県</tspan></text>
+        <text x="0.1" y="2.8" font-size="0.36" class="fill-slate-400">読んで・解いて・定着させると</text>
+        <text x="0.1" y="3.3" font-size="0.36" class="fill-slate-400">県が塗られていきます</text>`;
+      PREF_TILES.forEach(([name, x, y, w = 1, h = 1]) => {
+        const has = name in snap.prefP;
+        const lv = has ? progressLevel(snap.prefP[name]) : -1;
+        if (has) nowLevels[name] = lv;
+        const isNew = has && lv > (seen[name] ?? 0);
+        const sel = selectedPref === name;
+        const label = name === '北海道' ? '北海道' : name.slice(0, 2);
+        html += `<g data-pref="${name}" class="${has ? 'cursor-pointer' : ''}">
+          <rect x="${x + 0.06}" y="${y + 0.06}" width="${w - 0.12}" height="${h - 0.12}" rx="0.14"
+            stroke-width="${sel ? 0.1 : 0.05}" class="${has ? TILE_CLASS[lv] : TILE_NONE} ${sel ? '!stroke-slate-900 dark:!stroke-white' : ''} ${isNew ? 'tile-new' : ''}"></rect>
+          <text x="${x + w / 2}" y="${y + h / 2 + 0.12}" text-anchor="middle" font-size="0.34" font-weight="${lv === 4 ? 800 : 600}" class="${has ? TILE_TEXT[lv] : TILE_TEXT_NONE} pointer-events-none">${label}</text>
+          ${lv === 4 ? `<text x="${x + w - 0.2}" y="${y + 0.34}" text-anchor="middle" font-size="0.26" class="fill-white pointer-events-none">★</text>` : ''}
+        </g>`;
+      });
+      svg.innerHTML = html;
+      store.set('sake_map_seen', { ...seen, ...nowLevels });
+
+      $('hm-map-legend').innerHTML = [
+        ['未収録', 'bg-slate-100 dark:bg-slate-800'],
+        ['未着手', 'bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-800'],
+        ['学習中', 'bg-amber-100 dark:bg-amber-950'],
+        ['半分', 'bg-amber-200 dark:bg-amber-900'],
+        ['あと少し', 'bg-amber-300 dark:bg-amber-700'],
+        ['制覇★', 'bg-amber-500'],
+      ].map(([l, c]) => `<span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm ${c}"></span>${l}</span>`).join('');
+
+      renderPrefDetail(snap);
+    }
+
+    function renderPrefDetail(snap) {
+      const box = $('hm-map-detail');
+      if (!selectedPref) { box.classList.add('hidden'); return; }
+      const themes = snap.prefs[selectedPref];
+      box.classList.remove('hidden');
+      box.className = 'rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-900/20 p-3 space-y-2';
+      if (!themes) {
+        box.innerHTML = `<div class="text-xs"><b>${prefFullName(selectedPref)}</b><span class="text-slate-500 dark:text-slate-400"> ・ まだ教科書に収録されていません</span></div>`;
+        return;
+      }
+      const lv = progressLevel(snap.prefP[selectedPref]);
+      box.innerHTML = `<div class="flex justify-between items-center text-xs">
+          <b class="text-sm">${prefFullName(selectedPref)}</b>
+          <span class="font-bold text-amber-700 dark:text-amber-300">${LEVEL_LABEL[lv]} ${Math.round(snap.prefP[selectedPref] * 100)}%</span>
+        </div>` + themes.map(t => {
+          const qs = quizData.filter(q => qz.theme(q) === tb.title(t.item));
+          const mastered = qs.filter(q => (getStat(qz.id(q)).box ?? -1) >= MASTERED_BOX).length;
+          return `<div data-theme="${esc(tb.title(t.item))}" class="space-y-1.5">
+            <div class="text-xs font-semibold leading-snug">${esc(tb.title(t.item))}</div>
+            <div class="text-[10px] text-slate-500 dark:text-slate-400">${isUnderstood(t.item) ? '✅ わかった' : '⬜ まだ「わかった」にしていない'} ・ クイズ定着 ${mastered}/${qs.length}</div>
+            <div class="flex gap-2">
+              <button data-action="pref-read" class="flex-1 py-1.5 rounded-md text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">📖 読む</button>
+              ${qs.length ? `<button data-action="pref-quiz" class="flex-1 py-1.5 rounded-md text-xs font-bold bg-amber-500 text-slate-900">✏️ 解く</button>` : ''}
+            </div>
+          </div>`;
+        }).join('');
+    }
+
+    function goToChapter(key) {
+      switchTab('textbook');
+      $('tb-category').value = '';
+      $('tb-search').value = '';
+      currentChapter = key;
+      renderChapterTabs();
+      filterTextbook();
+    }
+
+    /* ==================== 起動 ==================== */
     window.addEventListener('DOMContentLoaded', async () => {
+      bindEvents();
+      updateThemeButton();
       await loadData();
-      updateReviewCount();
+      migrateStats();
+      migrateLegacyUnderstood();
+      checkProgress(true); // 既存の記録で手に入っているバッジ等は、知らせずに記録だけする
+      updateCounts();
       initCategoryDropdowns();
       renderChapterTabs();
       filterTextbook();
-      switchTab('textbook');
-      document.getElementById('loading').classList.add('hidden');
+      setQuizMode('all');
+      switchTab('home');
+      $('loading').classList.add('hidden');
     });
 
     async function loadData() {
-      const fetchData = (url) => new Promise((resolve) => {
+      const fetchCsv = (url) => new Promise((resolve, reject) => {
         Papa.parse(url, {
           download: true,
           header: true,
           skipEmptyLines: true,
-          complete: (results) => resolve(results.data)
+          complete: (results) => resolve(results.data),
+          error: (err) => reject(err),
         });
       });
 
       try {
-        const [tbRes, qRes] = await Promise.all([fetchData(URL_TEXTBOOK), fetchData(URL_QUIZ)]);
+        const [tbRes, qRes] = await Promise.all([fetchCsv(URL_TEXTBOOK), fetchCsv(URL_QUIZ)]);
+        if (!tbRes.length && !qRes.length) throw new Error('empty');
         textbookData = tbRes;
         quizData = qRes;
+        store.set('sake_cache_data', { textbook: tbRes, quiz: qRes, savedAt: Date.now() });
       } catch (err) {
-        alert("データの読み込みに失敗しました。");
         console.error(err);
+        const cache = store.get('sake_cache_data', null);
+        if (cache) {
+          textbookData = cache.textbook;
+          quizData = cache.quiz;
+          const when = new Date(cache.savedAt).toLocaleString('ja-JP');
+          showBanner(`オフラインのため、前回（${when}）保存したデータを表示しています。`);
+        } else {
+          showBanner('データの読み込みに失敗しました。通信環境を確認して再読み込みしてください。');
+        }
       }
+      quizData.forEach((q, idx) => { q._idx = idx; });
     }
 
-    function switchTab(tab) {
-      const tbSec = document.getElementById('sec-textbook');
-      const quizSec = document.getElementById('sec-quiz');
-      const tbBtn = document.getElementById('nav-textbook');
-      const quizBtn = document.getElementById('nav-quiz');
+    function showBanner(msg) {
+      const b = $('offline-banner');
+      b.textContent = msg;
+      b.classList.remove('hidden');
+    }
 
-      if (tab === 'textbook') {
-        tbSec.classList.remove('hidden');
-        quizSec.classList.add('hidden');
-        tbBtn.className = "px-3 py-1.5 rounded-lg text-sm font-semibold transition bg-amber-500 text-slate-900 shadow";
-        quizBtn.className = "px-3 py-1.5 rounded-lg text-sm font-semibold transition bg-slate-800 text-slate-300 hover:text-white";
-      } else {
-        tbSec.classList.add('hidden');
-        quizSec.classList.remove('hidden');
-        quizBtn.className = "px-3 py-1.5 rounded-lg text-sm font-semibold transition bg-amber-500 text-slate-900 shadow";
-        tbBtn.className = "px-3 py-1.5 rounded-lg text-sm font-semibold transition bg-slate-800 text-slate-300 hover:text-white";
-      }
+    function bindEvents() {
+      document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+      $('btn-theme').addEventListener('click', cycleTheme);
+
+      $('tb-category').addEventListener('change', filterTextbook);
+      $('tb-search').addEventListener('input', filterTextbook);
+      $('tb-hide-understood').addEventListener('change', filterTextbook);
+      $('btn-mask-show').addEventListener('click', () => setAllRedMasks(true));
+      $('btn-mask-hide').addEventListener('click', () => setAllRedMasks(false));
+
+      // 教科書カード内のクリックはイベント委譲で処理（テーマ名に記号が含まれても壊れない）
+      $('tb-list').addEventListener('click', (e) => {
+        const mask = e.target.closest('.red-mask');
+        if (mask) { mask.classList.toggle('revealed'); return; }
+        const quizBtn = e.target.closest('[data-action="theme-quiz"]');
+        if (quizBtn) {
+          const card = quizBtn.closest('[data-theme]');
+          startQuizFromTheme(card.dataset.theme);
+        }
+      });
+      $('tb-list').addEventListener('change', (e) => {
+        if (e.target.matches('[data-action="understood"]')) {
+          const card = e.target.closest('[data-tb-id]');
+          toggleUnderstood(card.dataset.tbId, e.target.checked, card);
+        }
+      });
+
+      document.querySelectorAll('.mode-btn').forEach(btn => btn.addEventListener('click', () => setQuizMode(btn.dataset.mode)));
+      $('btn-start-quiz').addEventListener('click', startQuizSession);
+      $('btn-clear-theme').addEventListener('click', () => { currentQuizTheme = ''; setQuizMode(currentQuizMode); });
+      $('btn-next-quiz').addEventListener('click', nextQuestion);
+      $('btn-quit-quiz').addEventListener('click', () => { if (sessionAnsweredCount() > 0) showQuizSummary(); else showSetup(); });
+      $('quiz-review-checkbox').addEventListener('change', toggleReviewCurrentQuestion);
+      $('btn-review-wrong').addEventListener('click', startWrongReview);
+      $('btn-back-setup').addEventListener('click', showSetup);
+
+      $('btn-go-due').addEventListener('click', () => { switchTab('quiz'); setQuizMode('due'); startQuizSession(); });
+
+      // ホーム
+      $('btn-today').addEventListener('click', () => { switchTab('quiz'); currentQuizTheme = ''; setQuizMode('today'); startQuizSession(); });
+      $('hm-goal-select').addEventListener('change', (e) => { dailyGoal = parseInt(e.target.value, 10); store.set('sake_daily_goal', dailyGoal); renderHome(); });
+      $('btn-summary-home').addEventListener('click', () => switchTab('home'));
+      $('hm-map').addEventListener('click', (e) => {
+        const g = e.target.closest('[data-pref]');
+        if (!g) return;
+        selectedPref = selectedPref === g.dataset.pref ? null : g.dataset.pref;
+        renderMap(progressSnapshot());
+      });
+      $('hm-map-detail').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const theme = btn.closest('[data-theme]').dataset.theme;
+        if (btn.dataset.action === 'pref-read') goToTextbookTheme(theme);
+        else startQuizFromTheme(theme);
+      });
+      $('hm-chapters').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-chapter]');
+        if (btn) goToChapter(btn.dataset.chapter);
+      });
+      $('hm-badges').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-badge]');
+        if (!btn) return;
+        const b = BADGES.find(x => x.id === btn.dataset.badge);
+        const has = store.get('sake_badges', []).includes(b.id);
+        $('hm-badge-detail').innerHTML = `<b class="text-slate-700 dark:text-slate-200">${b.icon} ${esc(b.name)}</b>${has ? '（獲得済み）' : '（未獲得）'}<br>${esc(b.desc)}`;
+      });
+      $('btn-export').addEventListener('click', exportProgress);
+      $('input-import').addEventListener('change', importProgress);
+      $('btn-reset').addEventListener('click', resetProgress);
+
+      document.addEventListener('keydown', handleQuizKeys);
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+    }
+
+    /* ==================== 表示テーマ（ダークモード） ==================== */
+    const THEME_ORDER = ['system', 'light', 'dark'];
+    const THEME_ICON = { system: '🌓', light: '☀️', dark: '🌙' };
+    const THEME_LABEL = { system: '端末の設定に合わせる', light: 'ライト', dark: 'ダーク' };
+
+    function cycleTheme() {
+      const cur = localStorage.getItem('sake_theme') || 'system';
+      const next = THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
+      localStorage.setItem('sake_theme', next);
+      applyTheme();
+    }
+    function applyTheme() {
+      const pref = localStorage.getItem('sake_theme') || 'system';
+      const dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.classList.toggle('dark', dark);
+      updateThemeButton();
+    }
+    function updateThemeButton() {
+      const pref = localStorage.getItem('sake_theme') || 'system';
+      $('btn-theme').textContent = THEME_ICON[pref];
+      $('btn-theme').title = `表示: ${THEME_LABEL[pref]}`;
+    }
+
+    /* ==================== タブ ==================== */
+    function switchTab(tab) {
+      ['home', 'textbook', 'quiz', 'stats'].forEach(t => {
+        $(`sec-${t}`).classList.toggle('hidden', t !== tab);
+        $(`nav-${t}`).className = `nav-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition ${
+          t === tab ? 'bg-amber-500 text-slate-900 shadow' : 'bg-slate-800 text-slate-300 hover:text-white'}`;
+      });
+      if (tab === 'home') renderHome();
+      if (tab === 'stats') renderStats();
+      if (tab === 'quiz') updateCounts();
+      window.scrollTo({ top: 0 });
     }
 
     function initCategoryDropdowns() {
       const categories = [...new Set([
-        ...textbookData.map(item => item.分野 || item.category).filter(Boolean),
-        ...quizData.map(item => item.分野 || item.category).filter(Boolean)
-      ])];
-
-      const tbSelect = document.getElementById('tb-category');
-      const quizSelect = document.getElementById('quiz-category');
-
+        ...textbookData.map(tb.cat),
+        ...quizData.map(qz.cat),
+      ].filter(Boolean))];
       categories.forEach(cat => {
-        tbSelect.appendChild(new Option(cat, cat));
-        quizSelect.appendChild(new Option(cat, cat));
+        $('tb-category').appendChild(new Option(cat, cat));
+        $('quiz-category').appendChild(new Option(cat, cat));
       });
     }
 
     /* ==================== 教科書モード ==================== */
     function renderChapterTabs() {
-      const container = document.getElementById('tb-chapter-tabs');
+      const container = $('tb-chapter-tabs');
       container.innerHTML = '';
-
       CHAPTERS.forEach(ch => {
-        const items = ch.key ? textbookData.filter(i => (i.chapter || '') === ch.key) : textbookData;
-        const total = items.length;
-        const done = items.filter(i => understoodThemes.includes(i.テーマ || i.title)).length;
+        const items = ch.key ? textbookData.filter(i => tb.chapter(i) === ch.key) : textbookData;
+        if (ch.key && items.length === 0) return; // 未収録の科目は表示しない
+        const done = items.filter(isUnderstood).length;
         const isActive = currentChapter === ch.key;
 
         const btn = document.createElement('button');
         btn.className = `flex-shrink-0 px-3 py-2 rounded-lg text-xs font-bold border transition ${
           isActive
             ? 'bg-amber-500 border-amber-500 text-slate-900 shadow-sm'
-            : 'bg-white border-slate-200 text-slate-600'
-        }`;
-        btn.innerHTML = `${ch.emoji}${ch.label}<span class="ml-1 ${isActive ? 'text-slate-800' : 'text-slate-400'}">(${done}/${total})</span>`;
-        btn.onclick = () => {
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'}`;
+        btn.innerHTML = `${ch.emoji}${esc(ch.label)}<span class="ml-1 ${isActive ? 'text-slate-800' : 'text-slate-400'}">(${done}/${items.length})</span>`;
+        btn.addEventListener('click', () => {
           currentChapter = ch.key;
           renderChapterTabs();
           filterTextbook();
-        };
+        });
         container.appendChild(btn);
       });
     }
 
-    function filterTextbook() {
-      const category = document.getElementById('tb-category').value;
-      const keyword = document.getElementById('tb-search').value.toLowerCase();
-      const listContainer = document.getElementById('tb-list');
+    function themeQuizSummary(title) {
+      const qs = quizData.filter(q => qz.theme(q) === title);
+      const mastered = qs.filter(q => (getStat(qz.id(q)).box ?? -1) >= MASTERED_BOX).length;
+      return { total: qs.length, mastered };
+    }
 
+    function filterTextbook() {
+      const category = $('tb-category').value;
+      const keyword = $('tb-search').value.trim().toLowerCase();
+      const hideUnderstood = $('tb-hide-understood').checked;
+      const listContainer = $('tb-list');
       listContainer.innerHTML = '';
 
       const filtered = textbookData.filter(item => {
-        const catMatch = !category || (item.分野 || item.category) === category;
-        const chapterMatch = !currentChapter || (item.chapter || '') === currentChapter;
-        const textContent = (item.テーマ || '') + (item.本文 || '') + (item.title || '') + (item.content || '');
-        const keyMatch = !keyword || textContent.toLowerCase().includes(keyword);
-        return catMatch && chapterMatch && keyMatch;
+        const title = tb.title(item);
+        if (category && tb.cat(item) !== category) return false;
+        if (currentChapter && tb.chapter(item) !== currentChapter) return false;
+        if (hideUnderstood && isUnderstood(item)) return false;
+        if (keyword) {
+          const text = (title + tb.content(item).replace(/<[^>]+>|\{\{|\}\}/g, '')).toLowerCase();
+          if (!text.includes(keyword)) return false;
+        }
+        return true;
       });
 
       if (filtered.length === 0) {
@@ -350,334 +1120,535 @@
         return;
       }
 
+      const frag = document.createDocumentFragment();
       filtered.forEach(item => {
-        const title = item.テーマ || item.title || '無題';
-        const rawContent = item.本文 || item.content || '';
-        const cat = item.分野 || item.category || '全般';
-        const url = item.URL || item.url || '';
-        const isUnderstood = understoodThemes.includes(title);
+        const title = tb.title(item);
+        const url = tb.url(item);
+        const understood = isUnderstood(item);
+        const { total, mastered } = themeQuizSummary(title);
+        // 本文はスプレッドシートの HTML（<br> など）をそのまま使い、{{ }} を赤シートに変換
+        const formattedContent = tb.content(item).replace(/\{\{(.*?)\}\}/g, '<span class="red-mask">$1</span>');
 
-        const formattedContent = rawContent.replace(/\{\{(.*?)\}\}/g, '<span class="red-mask" onclick="toggleRedMask(this)">$1</span>');
-
-        const card = document.createElement('div');
-        card.className = "bg-white p-5 rounded-xl shadow-sm border border-slate-200 space-y-3";
+        const card = document.createElement('article');
+        card.className = 'bg-white dark:bg-slate-900 p-5 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-3 scroll-mt-20';
         card.dataset.theme = title;
+        card.dataset.tbId = tb.id(item);
         card.innerHTML = `
           <div class="flex justify-between items-start gap-2">
-            <h2 class="font-bold text-slate-900 text-base leading-snug">${title}</h2>
-            <span class="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded whitespace-nowrap">${cat}</span>
+            <h2 class="font-bold text-slate-900 dark:text-slate-50 text-base leading-snug">${esc(title)}</h2>
+            <span class="text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded whitespace-nowrap">${esc(tb.cat(item))}</span>
           </div>
-          <div class="text-sm text-slate-700 leading-relaxed">${formattedContent}</div>
-          
+          <div class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">${formattedContent}</div>
           ${url ? `
             <div class="pt-1">
-              <a href="${url}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs text-blue-600 font-semibold hover:underline">
-                🔗 参考リンク・解説ページを開く
-              </a>
-            </div>
-          ` : ''}
-
-          <div class="pt-3 border-t flex justify-between items-center">
-            <label class="flex items-center gap-2 cursor-pointer text-xs font-bold ${isUnderstood ? 'text-emerald-600' : 'text-slate-500'}">
-              <input type="checkbox" ${isUnderstood ? 'checked' : ''} onchange="toggleUnderstoodTheme('${title}', this)" class="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500">
+              <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 font-semibold hover:underline">🔗 参考リンク・解説ページを開く</a>
+            </div>` : ''}
+          <div class="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center gap-2">
+            <label class="flex items-center gap-2 cursor-pointer text-xs font-bold ${understood ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}">
+              <input type="checkbox" data-action="understood" ${understood ? 'checked' : ''} class="w-4 h-4 rounded">
               わかった！
             </label>
-            <button onclick="startQuizFromTheme('${cat}', '${title}')" class="text-xs font-bold text-amber-600 bg-amber-50 hover:bg-amber-100 px-3 py-1.5 rounded-lg transition border border-amber-200">
-              このテーマのクイズを解く ➔
-            </button>
-          </div>
-        `;
-        listContainer.appendChild(card);
+            ${total ? `
+            <button data-action="theme-quiz" class="text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 hover:bg-amber-100 px-3 py-1.5 rounded-lg transition border border-amber-200 dark:border-amber-800">
+              このテーマのクイズ（定着 ${mastered}/${total}）➔
+            </button>` : ''}
+          </div>`;
+        frag.appendChild(card);
       });
+      listContainer.appendChild(frag);
     }
 
-    function toggleRedMask(el) {
-      el.classList.toggle('revealed');
+    function setAllRedMasks(reveal) {
+      document.querySelectorAll('#tb-list .red-mask').forEach(m => m.classList.toggle('revealed', reveal));
     }
 
-    function toggleAllRedMasks() {
-      const masks = document.querySelectorAll('.red-mask');
-      const anyHidden = Array.from(masks).some(m => !m.classList.contains('revealed'));
-      masks.forEach(m => {
-        if (anyHidden) m.classList.add('revealed');
-        else m.classList.remove('revealed');
-      });
-    }
-
-    function toggleUnderstoodTheme(themeTitle, checkbox) {
-      if (checkbox.checked) {
-        if (!understoodThemes.includes(themeTitle)) understoodThemes.push(themeTitle);
-      } else {
-        understoodThemes = understoodThemes.filter(t => t !== themeTitle);
-      }
-      localStorage.setItem('sake_understood_themes', JSON.stringify(understoodThemes));
+    function toggleUnderstood(tbId, checked, card) {
+      understoodIds = understoodIds.filter(id => id !== tbId);
+      if (checked) understoodIds.push(tbId);
+      store.set('sake_understood_ids', understoodIds);
+      checkProgress();
       renderChapterTabs();
-      filterTextbook();
+      // 一覧全体を描き直さず、カード内だけ更新（スクロール位置や赤シートの状態を保つ）
+      const label = card.querySelector('[data-action="understood"]').closest('label');
+      label.classList.toggle('text-emerald-600', checked);
+      label.classList.toggle('dark:text-emerald-400', checked);
+      label.classList.toggle('text-slate-500', !checked);
+      label.classList.toggle('dark:text-slate-400', !checked);
+      if (checked && $('tb-hide-understood').checked) card.remove();
     }
 
-    function startQuizFromTheme(category, themeTitle) {
+    function startQuizFromTheme(themeTitle) {
       switchTab('quiz');
-      document.getElementById('quiz-category').value = category;
-      document.getElementById('quiz-only-understood').checked = false;
+      currentQuizTheme = themeTitle;
       setQuizMode('all');
       startQuizSession();
     }
 
     function goToTextbookTheme(themeTitle) {
       if (!themeTitle) return;
-      const item = textbookData.find(i => (i.テーマ || i.title) === themeTitle);
-
       switchTab('textbook');
-      document.getElementById('tb-category').value = item ? (item.分野 || item.category || '') : '';
-      document.getElementById('tb-search').value = '';
+      $('tb-category').value = '';
+      $('tb-search').value = '';
+      $('tb-hide-understood').checked = false;
       currentChapter = '';
       renderChapterTabs();
       filterTextbook();
-
-      setTimeout(() => {
-        const target = document.querySelector(`#tb-list > div[data-theme="${CSS.escape(themeTitle)}"]`);
+      requestAnimationFrame(() => {
+        const target = [...document.querySelectorAll('#tb-list > [data-theme]')].find(el => el.dataset.theme === themeTitle);
         if (target) {
           target.scrollIntoView({ behavior: 'smooth', block: 'start' });
           target.classList.add('ring-2', 'ring-amber-400');
           setTimeout(() => target.classList.remove('ring-2', 'ring-amber-400'), 2000);
         }
-      }, 50);
+      });
     }
 
     /* ==================== クイズモード ==================== */
+    const MODE_DESC = {
+      all: '分野や条件を指定して出題します。',
+      due: '前回の解答から一定期間が経ち、忘れかけている問題を出題します。正解するたびに次の出題は 1日→3日→7日→14日→30日後 と延び、間違えると今日もう一度出題されます。',
+      weak: '正答率が60%未満、または直近で間違えた問題を出題します。',
+      review: '自分で「要復習」に登録した問題と、間違えて自動登録された問題を出題します。3回連続で正解すると自動で外れます。',
+      today: '今日の学習：復習の時期が来た問題 → まだ解いていない問題 → 定着度の低い問題 の順に、今日の目標の残りの数だけ出題します。',
+    };
+
     function setQuizMode(mode) {
       currentQuizMode = mode;
-      const btnAll = document.getElementById('btn-mode-all');
-      const btnReview = document.getElementById('btn-mode-review');
-      const filterWrapper = document.getElementById('quiz-filter-wrapper');
-
-      if (mode === 'all') {
-        btnAll.className = "flex-1 py-2 rounded-lg text-xs font-bold border transition bg-amber-500 border-amber-500 text-slate-900 shadow-sm";
-        btnReview.className = "flex-1 py-2 rounded-lg text-xs font-bold border border-slate-300 text-slate-600 bg-slate-50";
-        filterWrapper.classList.remove('hidden');
-      } else {
-        btnReview.className = "flex-1 py-2 rounded-lg text-xs font-bold border transition bg-amber-500 border-amber-500 text-slate-900 shadow-sm";
-        btnAll.className = "flex-1 py-2 rounded-lg text-xs font-bold border border-slate-300 text-slate-600 bg-slate-50";
-        filterWrapper.classList.add('hidden');
-      }
-      initQuiz();
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        const active = btn.dataset.mode === mode;
+        btn.className = `mode-btn py-2 rounded-lg text-xs font-bold border transition ${
+          active ? 'bg-amber-500 border-amber-500 text-slate-900 shadow-sm'
+                 : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800'}`;
+      });
+      $('mode-desc').textContent = MODE_DESC[mode];
+      $('quiz-filter-wrapper').classList.toggle('hidden', mode !== 'all' || !!currentQuizTheme);
+      $('quiz-theme-banner').classList.toggle('hidden', !currentQuizTheme || mode !== 'all');
+      $('quiz-theme-label').textContent = currentQuizTheme ? `テーマ指定：${currentQuizTheme}` : '';
+      showSetup();
     }
 
-    function initQuiz() {
-      document.getElementById('quiz-card').classList.add('hidden');
-      document.getElementById('quiz-summary').classList.add('hidden');
-      document.getElementById('quiz-empty').classList.add('hidden');
-      document.getElementById('quiz-filter-wrapper').classList.remove('hidden');
+    function showSetup() {
+      $('quiz-setup').classList.remove('hidden');
+      $('quiz-card').classList.add('hidden');
+      $('quiz-summary').classList.add('hidden');
+      $('quiz-empty').classList.add('hidden');
+      updateCounts();
+    }
+
+    function updateCounts() {
+      const ids = quizData.map(qz.id);
+      $('review-count').textContent = reviewIds.filter(id => ids.includes(id)).length;
+      $('due-count').textContent = ids.filter(isDue).length;
+      $('weak-count').textContent = ids.filter(isWeak).length;
     }
 
     function startQuizSession() {
-      const category = document.getElementById('quiz-category').value;
-      const onlyUnderstood = document.getElementById('quiz-only-understood').checked;
-      const limitVal = document.getElementById('quiz-limit').value;
+      const category = $('quiz-category').value;
+      const onlyUnderstood = $('quiz-only-understood').checked;
+      const okTitles = understoodTitles();
+      const unansweredFirst = $('quiz-unanswered-first').checked;
+      const limitVal = $('quiz-limit').value;
 
-      let filtered = quizData.filter((item, idx) => {
-        const id = item.id || String(idx);
-        const catMatch = currentQuizMode === 'review' || !category || (item.分野 || item.category) === category;
-        const reviewMatch = currentQuizMode === 'all' || reviewIds.includes(id);
-
-        let understoodMatch = true;
-        if (currentQuizMode === 'all' && onlyUnderstood) {
-          const theme = item.テーマ || item.theme || '';
-          understoodMatch = understoodThemes.includes(theme);
+      let filtered = currentQuizMode === 'today' ? todayList() : quizData.filter(q => {
+        const id = qz.id(q);
+        switch (currentQuizMode) {
+          case 'due': return isDue(id);
+          case 'weak': return isWeak(id);
+          case 'review': return reviewIds.includes(id);
         }
-
-        return catMatch && reviewMatch && understoodMatch;
+        if (currentQuizTheme) return qz.theme(q) === currentQuizTheme;
+        if (category && qz.cat(q) !== category) return false;
+        if (onlyUnderstood && !okTitles.has(qz.theme(q))) return false;
+        return true;
       });
 
       if (filtered.length === 0) {
-        document.getElementById('quiz-card').classList.add('hidden');
-        document.getElementById('quiz-summary').classList.add('hidden');
-        document.getElementById('quiz-empty').classList.remove('hidden');
+        $('quiz-card').classList.add('hidden');
+        $('quiz-summary').classList.add('hidden');
+        const msg = {
+          due: '今日復習する問題はありません 🎉<br>通常モードで新しい問題に挑戦しましょう。',
+          weak: '苦手な問題はありません 🎉',
+          review: '要復習の問題はありません。',
+        }[currentQuizMode] || '条件に合う問題がありません。';
+        $('quiz-empty').innerHTML = msg;
+        $('quiz-empty').classList.remove('hidden');
         return;
       }
 
-      // ランダムシャッフル
-      filtered = filtered.sort(() => Math.random() - 0.5);
-
-      // 件数指定
-      if (limitVal !== 'all') {
-        const limit = parseInt(limitVal, 10);
-        filtered = filtered.slice(0, limit);
+      if (currentQuizMode !== 'today') filtered = shuffle(filtered);
+      if (currentQuizMode === 'due') {
+        // 期限切れの古いものから
+        filtered.sort((a, b) => getStat(qz.id(a)).due - getStat(qz.id(b)).due);
+      } else if (currentQuizMode === 'all' && unansweredFirst && !currentQuizTheme) {
+        // 未回答 → 定着度の低い順
+        const rank = q => { const s = getStat(qz.id(q)); return isAnswered(qz.id(q)) ? 1 + (s.box ?? 0) : 0; };
+        filtered.sort((a, b) => rank(a) - rank(b));
       }
+
+      if (limitVal !== 'all' && currentQuizMode !== 'today') filtered = filtered.slice(0, parseInt(limitVal, 10));
 
       currentQuizList = filtered;
       currentQuizIndex = 0;
       sessionWrongList = [];
-
-      document.getElementById('quiz-empty').classList.add('hidden');
-      document.getElementById('quiz-summary').classList.add('hidden');
+      resetSessionReward();
+      $('quiz-setup').classList.add('hidden');
+      $('quiz-empty').classList.add('hidden');
+      $('quiz-summary').classList.add('hidden');
       renderQuestion();
     }
 
+    // 「今日の学習」：期限の来た復習 → 未回答 → 定着度の低い順。目標の残り（最低5問）だけ出す
+    function todayList() {
+      const done = activity[todayKey()]?.answered || 0;
+      const n = Math.max(5, dailyGoal - done);
+      const byDue = (a, b) => getStat(qz.id(a)).due - getStat(qz.id(b)).due;
+      const due = quizData.filter(q => isDue(qz.id(q))).sort(byDue);
+      const fresh = shuffle(quizData.filter(q => !isAnswered(qz.id(q))));
+      const rest = shuffle(quizData.filter(q => isAnswered(qz.id(q)) && !isDue(qz.id(q))))
+        .sort((a, b) => (getStat(qz.id(a)).box ?? 0) - (getStat(qz.id(b)).box ?? 0));
+      return [...due, ...fresh, ...rest].slice(0, n);
+    }
+
+    function resetSessionReward() {
+      sessionCombo = 0;
+      sessionXp = 0;
+      sessionEvents = [];
+    }
+
+    function sessionAnsweredCount() {
+      return currentQuizIndex + (answered ? 1 : 0);
+    }
+
     function renderQuestion() {
-      const card = document.getElementById('quiz-card');
-      card.classList.remove('hidden');
+      answered = false;
+      $('quiz-card').classList.remove('hidden');
+      $('btn-next-quiz').disabled = true;
 
       const q = currentQuizList[currentQuizIndex];
-      const qId = q.id || String(quizData.indexOf(q));
+      const qId = qz.id(q);
+      const total = currentQuizList.length;
 
-      const qCategory = q.分野 || q.category || '全般';
-      document.getElementById('quiz-cat-label').textContent = qCategory;
-      document.getElementById('quiz-progress').textContent = `${currentQuizIndex + 1} / ${currentQuizList.length}`;
-      document.getElementById('quiz-question').textContent = q.問題 || q.question || '';
+      $('quiz-cat-label').textContent = qz.cat(q);
+      $('quiz-progress').textContent = `${currentQuizIndex + 1} / ${total}`;
+      $('quiz-progress-bar').style.width = `${(currentQuizIndex / total) * 100}%`;
+      $('quiz-question').textContent = qz.question(q);
 
-      // この分野の総問題数を表示（教科書から来た場合、他にも問題があるか一目でわかるように）
-      const categoryTotal = quizData.filter(i => (i.分野 || i.category) === qCategory).length;
-      document.getElementById('quiz-category-count').textContent = `「${qCategory}」の問題は全${categoryTotal}問`;
+      const s = getStat(qId);
+      $('quiz-stats').textContent = isAnswered(qId) ? `通算 ⭕${s.correct} ❌${s.wrong}` : '初挑戦';
 
-      // 正解数の統計表示
-      const stat = quizStats[qId] || { correct: 0, wrong: 0 };
-      document.getElementById('quiz-stats').textContent = `通算: ⭕${stat.correct} ❌${stat.wrong}`;
+      $('quiz-explanation-box').classList.add('hidden');
+      $('quiz-review-checkbox').checked = reviewIds.includes(qId);
+      $('btn-next-quiz').textContent = currentQuizIndex < total - 1 ? '次の問題 ➔' : '結果を見る ➔';
 
-      document.getElementById('quiz-explanation-box').classList.add('hidden');
-      document.getElementById('quiz-review-checkbox').checked = reviewIds.includes(qId);
+      const theme = qz.theme(q);
+      const viewBtn = $('btn-view-textbook');
+      const hasTheme = theme && textbookData.some(i => tb.title(i) === theme);
+      viewBtn.classList.toggle('hidden', !hasTheme);
+      viewBtn.onclick = hasTheme ? () => goToTextbookTheme(theme) : null;
 
-      // 教科書のこの単元へ戻るリンク
-      const theme = q.テーマ || q.theme || '';
-      const viewTextbookBtn = document.getElementById('btn-view-textbook');
-      if (theme && textbookData.some(i => (i.テーマ || i.title) === theme)) {
-        viewTextbookBtn.classList.remove('hidden');
-        viewTextbookBtn.onclick = () => goToTextbookTheme(theme);
-      } else {
-        viewTextbookBtn.classList.add('hidden');
-        viewTextbookBtn.onclick = null;
-      }
-
-      const optionsContainer = document.getElementById('quiz-options');
+      const optionsContainer = $('quiz-options');
       optionsContainer.innerHTML = '';
-
-      const keys = ['A', 'B', 'C', 'D'];
-      keys.forEach(key => {
-        const optionText = q[`選択肢${key}`] || q[`option${key}`] || q[key];
+      ['A', 'B', 'C', 'D'].forEach(key => {
+        const optionText = qz.option(q, key);
         if (!optionText) return;
-
         const btn = document.createElement('button');
-        btn.className = "w-full text-left p-3.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 text-sm font-semibold hover:bg-slate-100 transition flex items-center gap-3";
-        btn.onclick = () => checkAnswer(key, btn);
+        btn.dataset.key = key;
+        btn.className = 'opt-btn w-full text-left p-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition flex items-center gap-3';
         btn.innerHTML = `
-          <span class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center text-xs font-bold flex-shrink-0">${key}</span>
-          <span class="flex-1">${optionText}</span>
-        `;
+          <span class="opt-key w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center text-xs font-bold flex-shrink-0">${key}</span>
+          <span class="flex-1">${esc(optionText)}</span>`;
+        btn.addEventListener('click', () => checkAnswer(key));
         optionsContainer.appendChild(btn);
       });
     }
 
-    function checkAnswer(selectedKey, selectedBtn) {
+    function markOption(btn, ok) {
+      btn.classList.remove('bg-slate-50', 'dark:bg-slate-800', 'border-slate-200', 'dark:border-slate-700');
+      if (ok) {
+        btn.classList.add('bg-emerald-50', 'dark:bg-emerald-900/30', 'border-emerald-500', 'text-emerald-900', 'dark:text-emerald-100');
+        btn.querySelector('.opt-key').classList.add('!bg-emerald-500', '!text-white');
+      } else {
+        btn.classList.add('bg-rose-50', 'dark:bg-rose-900/30', 'border-rose-500', 'text-rose-900', 'dark:text-rose-100');
+        btn.querySelector('.opt-key').classList.add('!bg-rose-500', '!text-white');
+      }
+    }
+
+    function checkAnswer(selectedKey) {
+      if (answered) return;
+      answered = true;
+
       const q = currentQuizList[currentQuizIndex];
-      const qId = q.id || String(quizData.indexOf(q));
-      const correctAns = (q.正解 || q.answer || '').toString().trim().toUpperCase();
-
-      const optionsContainer = document.getElementById('quiz-options');
-      const buttons = optionsContainer.querySelectorAll('button');
-      buttons.forEach(btn => btn.disabled = true);
-
+      const qId = qz.id(q);
+      const correctAns = qz.answer(q);
       const isCorrect = selectedKey === correctAns;
 
-      // 通算正否履歴を更新
-      if (!quizStats[qId]) quizStats[qId] = { correct: 0, wrong: 0 };
-      if (isCorrect) {
-        quizStats[qId].correct += 1;
-      } else {
-        quizStats[qId].wrong += 1;
-        sessionWrongList.push(q);
-      }
-      localStorage.setItem('sake_quiz_stats', JSON.stringify(quizStats));
-
-      if (isCorrect) {
-        selectedBtn.classList.remove('bg-slate-50', 'border-slate-200');
-        selectedBtn.classList.add('bg-emerald-50', 'border-emerald-500', 'text-emerald-900');
-        selectedBtn.querySelector('span').classList.add('bg-emerald-500', 'text-white');
-      } else {
-        selectedBtn.classList.remove('bg-slate-50', 'border-slate-200');
-        selectedBtn.classList.add('bg-rose-50', 'border-rose-500', 'text-rose-900');
-        selectedBtn.querySelector('span').classList.add('bg-rose-500', 'text-white');
-
-        const keys = ['A', 'B', 'C', 'D'];
-        const correctIndex = keys.indexOf(correctAns);
-        if (correctIndex !== -1 && buttons[correctIndex]) {
-          buttons[correctIndex].classList.remove('bg-slate-50', 'border-slate-200');
-          buttons[correctIndex].classList.add('bg-emerald-50', 'border-emerald-500', 'text-emerald-900');
-        }
+      const buttons = [...$('quiz-options').querySelectorAll('.opt-btn')];
+      buttons.forEach(btn => { btn.disabled = true; btn.classList.remove('hover:bg-slate-100', 'dark:hover:bg-slate-700'); });
+      markOption(buttons.find(b => b.dataset.key === selectedKey), isCorrect);
+      if (!isCorrect) {
+        const correctBtn = buttons.find(b => b.dataset.key === correctAns);
+        if (correctBtn) markOption(correctBtn, true);
       }
 
-      const expBox = document.getElementById('quiz-explanation-box');
-      const resText = document.getElementById('quiz-result');
-      const correctAnsText = document.getElementById('quiz-correct-ans');
-      const expText = document.getElementById('quiz-explanation-text');
+      const s = recordAnswer(qId, isCorrect);
 
-      resText.textContent = isCorrect ? "🎉 正解！" : "❌ 不正解...";
-      resText.className = `text-center font-bold text-lg ${isCorrect ? 'text-emerald-600' : 'text-rose-600'}`;
-      
-      const targetOptionText = q[`選択肢${correctAns}`] || q[`option${correctAns}`] || q[correctAns] || correctAns;
-      correctAnsText.textContent = `${correctAns}: ${targetOptionText}`;
-      expText.textContent = q.解説 || q.explanation || '解説はありません。';
+      // 要復習の自動登録・自動解除
+      if (!isCorrect && !reviewIds.includes(qId)) reviewIds.push(qId);
+      if (isCorrect && s.streak >= 3) reviewIds = reviewIds.filter(id => id !== qId);
+      store.set('sake_review_ids', reviewIds);
+      $('quiz-review-checkbox').checked = reviewIds.includes(qId);
+      if (!isCorrect) sessionWrongList.push(q);
+      updateCounts();
 
-      expBox.classList.remove('hidden');
+      // 経験値とコンボ
+      const gained = isCorrect ? XP_CORRECT : XP_WRONG;
+      sessionXp += gained;
+      sessionCombo = isCorrect ? sessionCombo + 1 : 0;
+      if (sessionCombo > bestCombo) { bestCombo = sessionCombo; store.set('sake_best_combo', bestCombo); }
+      $('quiz-reward').className = 'xp-float text-center text-xs font-bold text-amber-600 dark:text-amber-400';
+      $('quiz-reward').innerHTML = `+${gained} XP${isCorrect ? '' : '（間違いも経験）'}` +
+        (sessionCombo >= 3 ? ` ・ <span class="combo">🔥 ${sessionCombo}連続正解！</span>` : '');
+      const todayNow = activity[todayKey()]?.answered || 0;
+      if (todayNow === dailyGoal) {
+        const ev = { icon: '🎯', text: `今日の目標 ${dailyGoal}問 を達成！`, big: true };
+        showToast(ev); sessionEvents.push(ev); celebrate();
+      }
+      checkProgress();
+
+      $('quiz-result').textContent = isCorrect ? '🎉 正解！' : '❌ 不正解...';
+      $('quiz-result').className = `text-center font-bold text-lg ${isCorrect ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`;
+      $('quiz-srs-note').textContent = isCorrect
+        ? `次の復習：${SRS_INTERVALS[s.box]}日後${s.box >= MASTERED_BOX ? '（定着済み）' : ''}`
+        : '要復習に登録しました。今日もう一度出題されます。';
+      $('quiz-correct-ans').textContent = `${correctAns}: ${qz.option(q, correctAns) || correctAns}`;
+      $('quiz-explanation-text').textContent = qz.explanation(q);
+      $('quiz-explanation-box').classList.remove('hidden');
+      $('quiz-stats').textContent = `通算 ⭕${s.correct} ❌${s.wrong}`;
+      $('quiz-progress-bar').style.width = `${((currentQuizIndex + 1) / currentQuizList.length) * 100}%`;
+
+      const nextBtn = $('btn-next-quiz');
+      nextBtn.disabled = false;
+      setTimeout(() => nextBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     }
 
     function nextQuestion() {
+      if (!answered) return;
       if (currentQuizIndex < currentQuizList.length - 1) {
         currentQuizIndex++;
         renderQuestion();
+        $('quiz-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
       } else {
         showQuizSummary();
       }
     }
 
-    function showQuizSummary() {
-      document.getElementById('quiz-card').classList.add('hidden');
-      const summaryCard = document.getElementById('quiz-summary');
-      const scoreText = document.getElementById('quiz-summary-score');
-      const wrongBtn = document.getElementById('btn-review-wrong');
+    function handleQuizKeys(e) {
+      if ($('sec-quiz').classList.contains('hidden') || $('quiz-card').classList.contains('hidden')) return;
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+      const map = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', a: 'A', b: 'B', c: 'C', d: 'D' };
+      const key = map[e.key.toLowerCase()];
+      if (key && !answered && qz.option(currentQuizList[currentQuizIndex], key)) { e.preventDefault(); checkAnswer(key); }
+      else if (e.key === 'Enter' && answered) { e.preventDefault(); nextQuestion(); }
+    }
 
-      const total = currentQuizList.length;
+    function showQuizSummary() {
+      $('quiz-card').classList.add('hidden');
+      const total = sessionAnsweredCount();
       const wrongCount = sessionWrongList.length;
       const correctCount = total - wrongCount;
 
-      scoreText.textContent = `${total} 問中 ${correctCount} 問正解 (正解率 ${Math.round((correctCount/total)*100)}%)`;
+      $('quiz-summary-score').textContent = `${total} 問中 ${correctCount} 問正解（正解率 ${total ? Math.round((correctCount / total) * 100) : 0}%）`;
+      const streak = calcStreak();
+      const today = activity[todayKey()]?.answered || 0;
+      $('quiz-summary-streak').textContent = `🔥 連続学習 ${streak}日目 ・ 今日は ${today}問 解きました`;
 
-      if (wrongCount > 0) {
-        wrongBtn.classList.remove('hidden');
-        wrongBtn.textContent = `間違えた ${wrongCount} 問を復習する`;
-      } else {
-        wrongBtn.classList.add('hidden');
-      }
+      const wrongBtn = $('btn-review-wrong');
+      wrongBtn.classList.toggle('hidden', wrongCount === 0);
+      wrongBtn.textContent = `間違えた ${wrongCount} 問をもう一度`;
 
-      summaryCard.classList.remove('hidden');
+      // ごほうびのまとめ
+      const xp = totalXp(), r = rankIndex(xp), next = RANKS[r + 1];
+      const lines = [`<div class="text-base font-bold">✨ +${sessionXp} XP</div>`,
+        `<div>称号「${RANKS[r].name}」${next ? ` ・ 次の「${next.name}」まで あと ${next.xp - xp} XP` : ' ・ 最高位'}</div>`];
+      if (today < dailyGoal) lines.push(`<div>🎯 今日の目標まで あと ${dailyGoal - today}問</div>`);
+      sessionEvents.forEach(e => lines.push(`<div class="font-bold">${e.icon} ${esc(e.text)}</div>`));
+      $('quiz-summary-reward').innerHTML = lines.join('');
+      $('quiz-summary').classList.remove('hidden');
     }
 
     function startWrongReview() {
-      currentQuizList = [...sessionWrongList];
+      currentQuizList = shuffle(sessionWrongList);
       sessionWrongList = [];
       currentQuizIndex = 0;
-      document.getElementById('quiz-summary').classList.add('hidden');
+      resetSessionReward();
+      $('quiz-summary').classList.add('hidden');
       renderQuestion();
     }
 
     function toggleReviewCurrentQuestion() {
-      if (currentQuizList.length === 0) return;
-      const q = currentQuizList[currentQuizIndex];
-      const qId = q.id || String(quizData.indexOf(q));
-
-      const isChecked = document.getElementById('quiz-review-checkbox').checked;
-
-      if (isChecked) {
-        if (!reviewIds.includes(qId)) reviewIds.push(qId);
-      } else {
-        reviewIds = reviewIds.filter(id => id !== qId);
-      }
-
-      localStorage.setItem('sake_review_ids', JSON.stringify(reviewIds));
-      updateReviewCount();
+      if (!currentQuizList.length) return;
+      const qId = qz.id(currentQuizList[currentQuizIndex]);
+      reviewIds = reviewIds.filter(id => id !== qId);
+      if ($('quiz-review-checkbox').checked) reviewIds.push(qId);
+      store.set('sake_review_ids', reviewIds);
+      updateCounts();
     }
 
-    function updateReviewCount() {
-      document.getElementById('review-count').textContent = reviewIds.length;
+    /* ==================== 成績 ==================== */
+    function renderStats() {
+      const ids = quizData.map(qz.id);
+      let correct = 0, wrong = 0;
+      ids.forEach(id => { const s = getStat(id); correct += s.correct; wrong += s.wrong; });
+
+      $('st-streak').textContent = calcStreak();
+      $('st-today').textContent = activity[todayKey()]?.answered || 0;
+      $('st-accuracy').textContent = correct + wrong ? Math.round(correct / (correct + wrong) * 100) : '-';
+      $('st-total-q').textContent = ids.length;
+
+      // 定着度
+      const groups = [
+        { label: '定着', color: 'bg-emerald-500', count: 0, test: s => s.box >= MASTERED_BOX },
+        { label: '学習中', color: 'bg-amber-400', count: 0, test: s => s.box >= 1 && s.box < MASTERED_BOX },
+        { label: '要復習', color: 'bg-rose-500', count: 0, test: s => s.box === 0 },
+        { label: '未回答', color: 'bg-slate-300 dark:bg-slate-600', count: 0, test: () => true },
+      ];
+      ids.forEach(id => {
+        const s = getStat(id);
+        const st = isAnswered(id) ? s : { box: null };
+        groups.find(g => st.box != null ? g.test(st) : g.label === '未回答').count++;
+      });
+      $('st-mastery-bar').innerHTML = groups.filter(g => g.count).map(g =>
+        `<div class="${g.color}" style="width:${g.count / ids.length * 100}%"></div>`).join('');
+      $('st-mastery-legend').innerHTML = groups.map(g =>
+        `<span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full ${g.color}"></span>${g.label} ${g.count}</span>`).join('');
+
+      const due = ids.filter(isDue).length;
+      $('btn-go-due').classList.toggle('hidden', due === 0);
+      $('btn-go-due').textContent = `今日の復習 ${due}問 を始める`;
+
+      // 直近14日
+      const days = [];
+      for (let i = 13; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); days.push(d); }
+      const counts = days.map(d => activity[todayKey(d)]?.answered || 0);
+      const max = Math.max(1, ...counts);
+      $('st-activity').innerHTML = days.map((d, i) => `
+        <div class="flex-1 flex flex-col justify-end h-full" title="${d.getMonth() + 1}/${d.getDate()}：${counts[i]}問">
+          ${counts[i] ? `<div class="text-[9px] text-center text-slate-400 leading-none mb-0.5">${counts[i]}</div>` : ''}
+          <div class="rounded-sm ${counts[i] ? 'bg-amber-500' : 'bg-slate-100 dark:bg-slate-800'}" style="height:${counts[i] ? Math.max(6, counts[i] / max * 80) : 3}%"></div>
+        </div>`).join('');
+      $('st-activity-start').textContent = `${days[0].getMonth() + 1}/${days[0].getDate()}`;
+
+      // 分野別
+      const byCat = {};
+      quizData.forEach(q => {
+        const cat = qz.cat(q);
+        const s = getStat(qz.id(q));
+        byCat[cat] = byCat[cat] || { total: 0, correct: 0, wrong: 0, answered: 0 };
+        byCat[cat].total++;
+        byCat[cat].correct += s.correct;
+        byCat[cat].wrong += s.wrong;
+        if (s.correct + s.wrong) byCat[cat].answered++;
+      });
+      const rows = Object.entries(byCat).map(([cat, v]) => ({ cat, ...v, acc: v.correct + v.wrong ? v.correct / (v.correct + v.wrong) : null }))
+        .sort((a, b) => (a.acc ?? 2) - (b.acc ?? 2));
+      const container = $('st-categories');
+      container.innerHTML = '';
+      rows.forEach(r => {
+        const pct = r.acc == null ? null : Math.round(r.acc * 100);
+        const color = pct == null ? '' : pct >= 80 ? 'bg-emerald-500' : pct >= 60 ? 'bg-amber-400' : 'bg-rose-500';
+        const row = document.createElement('button');
+        row.className = 'w-full text-left space-y-1 group';
+        row.innerHTML = `
+          <div class="flex justify-between text-xs">
+            <span class="font-bold group-hover:underline">${esc(r.cat)}</span>
+            <span class="text-slate-400">${pct == null ? '未回答' : pct + '%'} ・ ${r.answered}/${r.total}問</span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            ${pct == null ? '' : `<div class="h-full ${color}" style="width:${pct}%"></div>`}
+          </div>`;
+        row.addEventListener('click', () => {
+          switchTab('quiz');
+          currentQuizTheme = '';
+          setQuizMode('all');
+          $('quiz-category').value = r.cat;
+          startQuizSession();
+        });
+        container.appendChild(row);
+      });
+    }
+
+    function exportProgress() {
+      const data = {
+        app: 'sake-diploma', version: 3, exportedAt: new Date().toISOString(),
+        reviewIds, understoodIds, quizStats, activity,
+        dailyGoal, bestCombo, badges: store.get('sake_badges', []),
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `sake-diploma-progress-${todayKey()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    function importProgress(e) {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          if (data.app !== 'sake-diploma') throw new Error('format');
+          if (!confirm('今の学習記録を、読み込んだファイルの内容で置き換えます。よろしいですか？')) return;
+          reviewIds = data.reviewIds || [];
+          understoodIds = (data.understoodIds || []).map(String);
+          quizStats = data.quizStats || {};
+          activity = data.activity || {};
+          store.set('sake_review_ids', reviewIds);
+          store.set('sake_understood_ids', understoodIds);
+          store.set('sake_quiz_stats', quizStats);
+          store.set('sake_activity', activity);
+          // v2 で書き出したファイルは「わかった」がテーマ名なので、id に移す
+          localStorage.removeItem('sake_understood_themes');
+          const left = migrateUnderstood(data.understoodThemes || []);
+          if (left.length) store.set('sake_understood_themes', left);
+          migrateStats();
+          dailyGoal = data.dailyGoal || 10;
+          bestCombo = data.bestCombo || 0;
+          store.set('sake_daily_goal', dailyGoal);
+          store.set('sake_best_combo', bestCombo);
+          if (data.badges) store.set('sake_badges', data.badges); else localStorage.removeItem('sake_badges');
+          ['sake_conquered', 'sake_rank_seen', 'sake_map_seen'].forEach(k => localStorage.removeItem(k));
+          checkProgress(true);
+          refreshAll();
+          alert('学習記録を読み込みました。');
+        } catch {
+          alert('このファイルは読み込めませんでした。');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function resetProgress() {
+      if (!confirm('この端末の学習記録（わかった・要復習・解答履歴）をすべて消去します。元に戻せません。よろしいですか？')) return;
+      reviewIds = []; understoodIds = []; quizStats = {}; activity = {}; bestCombo = 0;
+      ['sake_review_ids', 'sake_understood_ids', 'sake_understood_themes', 'sake_quiz_stats', 'sake_activity',
+        'sake_best_combo', 'sake_badges', 'sake_conquered', 'sake_rank_seen', 'sake_map_seen'].forEach(k => localStorage.removeItem(k));
+      refreshAll();
+    }
+
+    function refreshAll() {
+      updateCounts();
+      renderChapterTabs();
+      filterTextbook();
+      renderStats();
+      renderHome();
+    }
+
+    /* ==================== PWA ==================== */
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(console.warn));
     }
   </script>
 </body>
