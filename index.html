@@ -119,6 +119,45 @@
         <div id="hm-xp-next" class="text-[11px] text-slate-400 text-right"></div>
       </div>
 
+      <!-- 想定合格率 -->
+      <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <div class="flex justify-between items-baseline">
+          <h2 class="text-sm font-bold">🎓 想定合格率</h2>
+          <button id="hm-pass-info" class="text-[11px] text-slate-400 underline">計算のしかた</button>
+        </div>
+        <div class="flex items-end gap-2 flex-wrap">
+          <div class="leading-none"><span id="hm-pass-pct" class="text-4xl font-extrabold"></span><span class="text-lg font-bold ml-0.5">%</span></div>
+          <div id="hm-pass-label" class="text-xs font-bold pb-1.5"></div>
+          <div id="hm-pass-delta" class="text-[11px] font-bold pb-2"></div>
+        </div>
+        <div>
+          <div class="relative h-3 rounded-full bg-slate-100 dark:bg-slate-800">
+            <div id="hm-score-bar" class="absolute inset-y-0 left-0 rounded-full bg-amber-500 transition-all duration-700" style="width:0%"></div>
+            <div id="hm-pass-line" class="absolute -top-1 -bottom-1 w-0.5 bg-rose-500" style="left:70%"></div>
+          </div>
+          <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+            <span id="hm-score-text"></span><span id="hm-passline-text" class="text-rose-500"></span>
+          </div>
+        </div>
+        <div id="hm-pass-factors" class="grid grid-cols-2 gap-2"></div>
+        <div id="hm-pass-forecast" class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed"></div>
+        <div class="text-[11px] text-slate-400 space-y-1">
+          <label class="flex items-center gap-1.5">
+            <span class="whitespace-nowrap">試験日</span>
+            <input type="date" id="hm-exam-date" class="bg-transparent border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+          </label>
+          <p>入れると、試験日時点の見通しを出します（未入力なら30日後）。</p>
+        </div>
+        <button id="btn-pass-boost" class="hidden w-full py-2.5 rounded-lg text-xs font-bold bg-slate-900 text-amber-300 dark:bg-amber-500 dark:text-slate-900 shadow"></button>
+        <div id="hm-pass-method" class="hidden text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3 space-y-1">
+          <p><b>アプリ内の記録からの推定です。</b>本番の合格ラインと出題数は公表されていないため、合格ラインを得点率70%、出題数を100問と仮定しています。</p>
+          <p>① 問題ごとに「今解いたら正解できる確率」を見積もります。定着度（正解を重ねた回数）が高いほど高く、復習の時期を過ぎると少しずつ下がります。その問題の通算正答率も加味します。まだ解いていない問題は4択の当てずっぽう（25%）、教科書で「わかった」にしたテーマなら40%とします。</p>
+          <p>② 全問題の平均を予想得点率とします。本番にはアプリにない問題も2割ほど出ると見て、その分は控えめに見積もります。</p>
+          <p>③ 予想得点率が合格ラインを超える確率を、本番の出題のばらつきと見積もりの不確かさ（解いた数が少ないうちは大きい）から計算します。</p>
+          <p>④ 見通しは、直近14日のペースで解き続けた場合に、どれだけの問題が定着に近づくかから出します。</p>
+        </div>
+      </div>
+
       <!-- 今日の目標 -->
       <div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
         <div class="flex items-center gap-4">
@@ -428,6 +467,7 @@
     let currentChapter = '';
     let currentQuizMode = 'all';
     let currentQuizTheme = '';
+    let currentQuizChapter = ''; // 科目指定で出題するとき（想定合格率の「伸びしろ」ボタンから）
     let currentQuizList = [];
     let currentQuizIndex = 0;
     let sessionWrongList = [];
@@ -771,6 +811,8 @@
       $('hm-xp-bar').style.width = next ? `${(xp - rank.xp) / (next.xp - rank.xp) * 100}%` : '100%';
       $('hm-xp-next').textContent = next ? `次の称号「${next.name}」まで あと ${next.xp - xp} XP` : '最高位に到達しました';
 
+      renderPassCard();
+
       // 今日の目標
       const today = activity[todayKey()]?.answered || 0;
       const due = quizData.map(qz.id).filter(isDue).length;
@@ -889,6 +931,176 @@
       filterTextbook();
     }
 
+    function startQuizFromChapter(key) {
+      switchTab('quiz');
+      currentQuizTheme = '';
+      currentQuizChapter = key;
+      $('quiz-limit').value = '10';
+      $('quiz-unanswered-first').checked = true;
+      setQuizMode('all');
+      startQuizSession();
+    }
+
+    /* ==================== 想定合格率 ==================== */
+    // 合格ラインと出題数は公表されていないため、仮の値を置いている（変えるときはここだけ）
+    const EXAM = {
+      passLine: 0.70,   // 合格ラインの目安（得点率）
+      questions: 100,   // 本番の出題数の目安（得点のばらつきの計算に使う）
+      appCoverage: 0.8, // 本番の問題のうち、アプリの範囲で解ける割合の見込み
+    };
+    const GUESS = 0.25; // 4択の当てずっぽう
+    // 定着度（box）ごとの「復習時期の時点で思い出せる確率」の目安
+    const BOX_RECALL = [0.40, 0.55, 0.65, 0.75, 0.85, 0.92];
+    let examDate = store.get('sake_exam_date', '');
+
+    // その問題を今解いたら正解できる確率の見積もり
+    function recallOf(q, okTitles, now) {
+      const s = getStat(qz.id(q));
+      const total = s.correct + s.wrong;
+      if (!total) return okTitles.has(qz.theme(q)) ? 0.40 : GUESS;
+      const box = s.box ?? 0;
+      const interval = Math.max(1, SRS_INTERVALS[box]);
+      // 復習時期を過ぎると忘れていく（定着度が高いほどゆっくり）
+      const overdue = s.due ? Math.max(0, (now - s.due) / DAY_MS) : 0;
+      const memory = GUESS + (BOX_RECALL[box] - GUESS) * Math.pow(0.5, overdue / (interval + 3));
+      // その問題の通算正答率も少し加味する
+      const acc = (s.correct + 1) / (total + 2);
+      return 0.75 * memory + 0.25 * (GUESS + (1 - GUESS) * acc);
+    }
+
+    // 得点率 → 合格率（本番のばらつき＋見積もり自体の不確かさを正規分布で近似）
+    function passProbability(score, answeredCount) {
+      const sdExam = Math.sqrt(score * (1 - score) / EXAM.questions);
+      const sdModel = 0.04 + 0.08 / Math.sqrt(1 + answeredCount / 30);
+      return normCdf((score - EXAM.passLine) / Math.sqrt(sdExam ** 2 + sdModel ** 2));
+    }
+    function normCdf(z) {
+      // Abramowitz-Stegun の近似
+      const t = 1 / (1 + 0.2316419 * Math.abs(z));
+      const d = 0.3989423 * Math.exp(-z * z / 2);
+      const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+      return z > 0 ? 1 - p : p;
+    }
+    // アプリ内の得点率 → 本番の得点率（範囲外の問題は、学んだ力が半分くらい効くとみる）
+    const toExamScore = (inApp) => EXAM.appCoverage * inApp + (1 - EXAM.appCoverage) * (GUESS + 0.5 * (inApp - GUESS));
+
+    function examForecast() {
+      if (!quizData.length) return null;
+      const now = Date.now();
+      const okTitles = understoodTitles();
+      const rs = quizData.map(q => recallOf(q, okTitles, now));
+      const inApp = rs.reduce((a, b) => a + b, 0) / rs.length;
+      const score = toExamScore(inApp);
+
+      let answered = 0, correct = 0, wrong = 0, mastered = 0, workLeft = 0;
+      quizData.forEach(q => {
+        const s = getStat(qz.id(q));
+        const n = s.correct + s.wrong;
+        if (n) answered++;
+        correct += s.correct; wrong += s.wrong;
+        if ((s.box ?? -1) >= MASTERED_BOX) mastered++;
+        // 定着（box 4）までに必要な正解の回数（復習時期を過ぎた問題は、少なくとも1回の復習が要る）
+        workLeft += n ? Math.max(s.due != null && s.due < now ? 1 : 0, MASTERED_BOX - (s.box ?? 0)) : MASTERED_BOX;
+      });
+      const prob = passProbability(score, answered);
+
+      // 学習頻度：直近14日
+      let activeDays = 0, recentAnswers = 0;
+      for (let i = 0; i < 14; i++) {
+        const d = new Date(); d.setDate(d.getDate() - i);
+        const a = activity[todayKey(d)];
+        if (a?.answered) { activeDays++; recentAnswers += a.answered; }
+      }
+      const pace = recentAnswers / 14; // 1日あたりの解答数
+
+      // 見通し：今のペースを続けた場合（試験日が未設定なら30日後）
+      const days = examDate ? Math.max(0, Math.ceil((new Date(examDate + 'T00:00:00') - startOfToday()) / DAY_MS)) : 30;
+      // 何もしなければその日までに忘れる分を先に見込み、そこから今のペースで取り戻す分を足す
+      const later = now + days * DAY_MS;
+      const inAppIdle = quizData.reduce((a, q) => a + recallOf(q, okTitles, later), 0) / quizData.length;
+      const done = workLeft ? Math.min(1, pace * days * (correct + 1) / (correct + wrong + 2) / workLeft) : (pace > 0 ? 1 : 0);
+      // 学び続ければ、少なくとも今の水準（または定着の目安 85%）までは取り戻せるとみる
+      const target = Math.max(0.85, inApp);
+      const inAppFuture = inAppIdle < target ? inAppIdle + done * (target - inAppIdle) : inAppIdle;
+      const scoreFuture = toExamScore(inAppFuture);
+      const probFuture = passProbability(scoreFuture, answered + pace * days);
+
+      // 伸びしろ：その科目の問題をすべて定着させたら本番の得点率が何ポイント上がるか
+      const chapters = CHAPTERS.filter(c => c.key).map(c => {
+        const idx = quizData.map((q, i) => qz.chapter(q) === c.key ? i : -1).filter(i => i >= 0);
+        const mean = idx.length ? idx.reduce((a, i) => a + rs[i], 0) / idx.length : 0;
+        const gain = idx.reduce((a, i) => a + Math.max(0, target - rs[i]), 0) / rs.length * EXAM.appCoverage;
+        return { ...c, n: idx.length, mean, gain };
+      }).filter(c => c.n);
+      const boost = [...chapters].sort((a, b) => b.gain - a.gain)[0];
+
+      return {
+        score, prob, answered, total: quizData.length,
+        accuracy: correct + wrong ? correct / (correct + wrong) : null,
+        masteredRate: mastered / quizData.length,
+        activeDays, pace, days, scoreFuture, probFuture, chapters, boost,
+      };
+    }
+
+    function renderPassCard() {
+      const f = examForecast();
+      if (!f) return;
+      const pct = Math.round(f.prob * 1000) / 10;
+      const label = f.prob >= 0.8 ? ['合格圏', 'text-emerald-600 dark:text-emerald-400']
+        : f.prob >= 0.5 ? ['合格ライン付近', 'text-amber-600 dark:text-amber-400']
+        : f.prob >= 0.2 ? ['あと一歩伸ばしたい', 'text-amber-600 dark:text-amber-400']
+        : ['これから伸ばす段階', 'text-rose-600 dark:text-rose-400'];
+      $('hm-pass-pct').textContent = pct < 1 && pct > 0 ? '<1' : pct >= 99 ? '>99' : String(Math.round(pct));
+      $('hm-pass-pct').className = `text-4xl font-extrabold ${label[1]}`;
+      $('hm-pass-label').textContent = label[0];
+      $('hm-pass-label').className = `text-xs font-bold pb-1.5 ${label[1]}`;
+
+      // 前に見たときからの変化
+      const prev = store.get('sake_pass_seen', null);
+      const delta = prev == null ? 0 : (f.prob - prev) * 100;
+      $('hm-pass-delta').textContent = Math.abs(delta) >= 0.5 ? `${delta > 0 ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}pt（前回から）` : '';
+      $('hm-pass-delta').className = `text-[11px] font-bold pb-2 ${delta > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}`;
+      store.set('sake_pass_seen', f.prob);
+
+      // 予想得点率のメーター
+      $('hm-score-bar').style.width = `${f.score * 100}%`;
+      $('hm-score-bar').className = `absolute inset-y-0 left-0 rounded-full transition-all duration-700 ${f.score >= EXAM.passLine ? 'bg-emerald-500' : 'bg-amber-500'}`;
+      $('hm-pass-line').style.left = `${EXAM.passLine * 100}%`;
+      $('hm-score-text').textContent = `予想得点率 ${Math.round(f.score * 100)}%`;
+      $('hm-passline-text').textContent = `合格ライン目安 ${Math.round(EXAM.passLine * 100)}%`;
+
+      // 要素
+      const chip = (title, value, sub) => `
+        <div class="rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 px-2.5 py-2">
+          <div class="text-[10px] font-bold text-slate-400">${title}</div>
+          <div class="text-sm font-bold">${value}</div>
+          <div class="text-[10px] text-slate-400 leading-tight">${sub}</div>
+        </div>`;
+      $('hm-pass-factors').innerHTML = [
+        chip('学習範囲', `${Math.round(f.answered / f.total * 100)}%`, `${f.answered}/${f.total}問に解答`),
+        chip('正答率', f.accuracy == null ? '-' : `${Math.round(f.accuracy * 100)}%`, '通算'),
+        chip('定着率', `${Math.round(f.masteredRate * 100)}%`, `次の復習が${SRS_INTERVALS[MASTERED_BOX]}日以上先の問題`),
+        chip('学習頻度', `${f.activeDays}/14日`, `直近14日・1日平均${f.pace.toFixed(1)}問`),
+      ].join('');
+
+      // 見通し
+      $('hm-exam-date').value = examDate;
+      const when = examDate ? `試験日（あと${f.days}日）` : '30日後';
+      const fp = Math.round(f.probFuture * 100);
+      const fpText = `<b class="text-slate-800 dark:text-slate-100">${fp < 1 ? '<1' : fp > 99 ? '>99' : fp}%</b>（予想得点率 ${Math.round(f.scoreFuture * 100)}%）`;
+      $('hm-pass-forecast').innerHTML = f.pace < 0.5
+        ? `📉 直近14日はほとんど解いていません。このままだと忘れる分も見込んで、${when}の想定合格率は ${fpText}。1日10問から始めましょう。`
+        : `📈 今のペース（1日${f.pace.toFixed(1)}問）を続けると、${when}の想定合格率は ${fpText}`;
+
+      // いちばん伸びしろが大きい科目
+      const btn = $('btn-pass-boost');
+      if (f.boost && f.boost.gain >= 0.005) {
+        btn.classList.remove('hidden');
+        btn.dataset.chapter = f.boost.key;
+        btn.textContent = `伸びしろ最大：${f.boost.emoji}${f.boost.label}を10問解く（定着させると得点率 +${(f.boost.gain * 100).toFixed(1)}pt）`;
+      } else btn.classList.add('hidden');
+    }
+
     /* ==================== 起動 ==================== */
     window.addEventListener('DOMContentLoaded', async () => {
       bindEvents();
@@ -973,7 +1185,7 @@
 
       document.querySelectorAll('.mode-btn').forEach(btn => btn.addEventListener('click', () => setQuizMode(btn.dataset.mode)));
       $('btn-start-quiz').addEventListener('click', startQuizSession);
-      $('btn-clear-theme').addEventListener('click', () => { currentQuizTheme = ''; setQuizMode(currentQuizMode); });
+      $('btn-clear-theme').addEventListener('click', () => { currentQuizTheme = ''; currentQuizChapter = ''; setQuizMode(currentQuizMode); });
       $('btn-next-quiz').addEventListener('click', nextQuestion);
       $('btn-quit-quiz').addEventListener('click', () => { if (sessionAnsweredCount() > 0) showQuizSummary(); else showSetup(); });
       $('quiz-review-checkbox').addEventListener('change', toggleReviewCurrentQuestion);
@@ -983,7 +1195,10 @@
       $('btn-go-due').addEventListener('click', () => { switchTab('quiz'); setQuizMode('due'); startQuizSession(); });
 
       // ホーム
-      $('btn-today').addEventListener('click', () => { switchTab('quiz'); currentQuizTheme = ''; setQuizMode('today'); startQuizSession(); });
+      $('btn-today').addEventListener('click', () => { switchTab('quiz'); currentQuizTheme = ''; currentQuizChapter = ''; setQuizMode('today'); startQuizSession(); });
+      $('hm-exam-date').addEventListener('change', (e) => { examDate = e.target.value; store.set('sake_exam_date', examDate); renderPassCard(); });
+      $('hm-pass-info').addEventListener('click', () => $('hm-pass-method').classList.toggle('hidden'));
+      $('btn-pass-boost').addEventListener('click', (e) => { if (e.currentTarget.dataset.chapter) startQuizFromChapter(e.currentTarget.dataset.chapter); });
       $('hm-goal-select').addEventListener('change', (e) => { dailyGoal = parseInt(e.target.value, 10); store.set('sake_daily_goal', dailyGoal); renderHome(); });
       $('btn-summary-home').addEventListener('click', () => switchTab('home'));
       $('hm-map').addEventListener('click', (e) => {
@@ -1180,6 +1395,7 @@
     function startQuizFromTheme(themeTitle) {
       switchTab('quiz');
       currentQuizTheme = themeTitle;
+      currentQuizChapter = '';
       setQuizMode('all');
       startQuizSession();
     }
@@ -1221,9 +1437,10 @@
                  : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800'}`;
       });
       $('mode-desc').textContent = MODE_DESC[mode];
-      $('quiz-filter-wrapper').classList.toggle('hidden', mode !== 'all' || !!currentQuizTheme);
-      $('quiz-theme-banner').classList.toggle('hidden', !currentQuizTheme || mode !== 'all');
-      $('quiz-theme-label').textContent = currentQuizTheme ? `テーマ指定：${currentQuizTheme}` : '';
+      const pinned = currentQuizTheme ? `テーマ指定：${currentQuizTheme}` : currentQuizChapter ? `科目指定：${currentQuizChapter}` : '';
+      $('quiz-filter-wrapper').classList.toggle('hidden', mode !== 'all' || !!pinned);
+      $('quiz-theme-banner').classList.toggle('hidden', !pinned || mode !== 'all');
+      $('quiz-theme-label').textContent = pinned;
       showSetup();
     }
 
@@ -1257,6 +1474,7 @@
           case 'review': return reviewIds.includes(id);
         }
         if (currentQuizTheme) return qz.theme(q) === currentQuizTheme;
+        if (currentQuizChapter) return qz.chapter(q) === currentQuizChapter;
         if (category && qz.cat(q) !== category) return false;
         if (onlyUnderstood && !okTitles.has(qz.theme(q))) return false;
         return true;
@@ -1569,6 +1787,7 @@
         row.addEventListener('click', () => {
           switchTab('quiz');
           currentQuizTheme = '';
+          currentQuizChapter = '';
           setQuizMode('all');
           $('quiz-category').value = r.cat;
           startQuizSession();
@@ -1581,7 +1800,7 @@
       const data = {
         app: 'sake-diploma', version: 3, exportedAt: new Date().toISOString(),
         reviewIds, understoodIds, quizStats, activity,
-        dailyGoal, bestCombo, badges: store.get('sake_badges', []),
+        dailyGoal, bestCombo, badges: store.get('sake_badges', []), examDate,
       };
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -1618,6 +1837,9 @@
           bestCombo = data.bestCombo || 0;
           store.set('sake_daily_goal', dailyGoal);
           store.set('sake_best_combo', bestCombo);
+          examDate = data.examDate || examDate;
+          store.set('sake_exam_date', examDate);
+          localStorage.removeItem('sake_pass_seen');
           if (data.badges) store.set('sake_badges', data.badges); else localStorage.removeItem('sake_badges');
           ['sake_conquered', 'sake_rank_seen', 'sake_map_seen'].forEach(k => localStorage.removeItem(k));
           checkProgress(true);
@@ -1634,7 +1856,7 @@
       if (!confirm('この端末の学習記録（わかった・要復習・解答履歴）をすべて消去します。元に戻せません。よろしいですか？')) return;
       reviewIds = []; understoodIds = []; quizStats = {}; activity = {}; bestCombo = 0;
       ['sake_review_ids', 'sake_understood_ids', 'sake_understood_themes', 'sake_quiz_stats', 'sake_activity',
-        'sake_best_combo', 'sake_badges', 'sake_conquered', 'sake_rank_seen', 'sake_map_seen'].forEach(k => localStorage.removeItem(k));
+        'sake_best_combo', 'sake_badges', 'sake_conquered', 'sake_rank_seen', 'sake_map_seen', 'sake_pass_seen'].forEach(k => localStorage.removeItem(k));
       refreshAll();
     }
 
