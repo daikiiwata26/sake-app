@@ -44,6 +44,8 @@
       -webkit-box-decoration-break: clone;
       box-decoration-break: clone;
     }
+    /* 隠している間はふりがな（ruby の rt）も見せない。場所は残して行の高さを変えない */
+    .red-mask:not(.revealed) rt { visibility: hidden; }
     .red-mask.revealed { background-color: #fee2e2; color: #dc2626; }
     .dark .red-mask.revealed { background-color: rgba(239, 68, 68, 0.18); color: #fca5a5; }
     button, input, select, label { touch-action: manipulation; }
