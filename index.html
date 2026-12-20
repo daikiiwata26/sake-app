@@ -343,6 +343,16 @@
               📖 教科書のこの単元を見る
             </button>
           </div>
+          <!-- 問題メモ（翌朝 Claude が読んで分析する） -->
+          <div class="space-y-1.5">
+            <label for="quiz-memo" class="flex justify-between items-baseline text-xs font-bold text-slate-500 dark:text-slate-400">
+              <span>📝 メモ（なぜ迷った？どう覚える？）</span>
+              <span id="quiz-memo-status" class="text-[10px] font-normal"></span>
+            </label>
+            <textarea id="quiz-memo" rows="3" placeholder="例：2005年は白山のGI。日本酒全体は2015年。「白山が先、日本酒は10年後」で覚える"
+              class="w-full p-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+            <p class="text-[10px] text-slate-400">メモはこの端末に保存され、同じ問題がまた出たときに表示されます。</p>
+          </div>
         </div>
 
         <div class="flex justify-between items-center pt-2 border-t border-slate-200 dark:border-slate-800 gap-2">
@@ -498,6 +508,81 @@
     let readIds = store.get('sake_read_ids', []);
     let guidedTb = null;      // 流れの中で今読んでいる教科書テーマ
     let retryingWrong = false; // 間違えた問題の解き直し中
+
+    /* ==================== 問題メモ ==================== */
+    // メモはこの端末に保存し、Google スプレッドシート（SAKE_DIPLOMA_Memos）へ送る。
+    // 送り先は、そのスプレッドシートに紐づけた Apps Script のウェブアプリ（memo-endpoint/Code.gs）。
+    // 空のあいだは端末に保存するだけ。毎朝 Claude の定期タスクがスプレッドシートを読んで分析する。
+    const MEMO_ENDPOINT = '';
+    const MEMO_TOKEN = 'sake-memo-7f3k9q'; // Code.gs の TOKEN と同じ値
+    let memos = store.get('sake_memos', {});           // { 問題id: { text, updated, sent } }
+    let memoQueue = store.get('sake_memo_queue', []);  // まだ送れていないメモ
+    let currentAttempt = null;                         // 今の問題での自分の答え { chosen, correct }
+    let memoTimer = null;
+
+    function memoStatus(qId) {
+      const m = memos[qId];
+      if (!m?.text) return '';
+      if (!MEMO_ENDPOINT) return '💾 保存済み';
+      return m.sent ? '✅ Claude に送信済み' : '⏳ 送信待ち（オンラインになったら送ります）';
+    }
+
+    // 入力中はこまめに端末へ保存（送るのは、問題を離れるとき）
+    function saveMemoDraft() {
+      const q = currentQuizList[currentQuizIndex];
+      if (!q) return;
+      const qId = qz.id(q);
+      const text = $('quiz-memo').value.trim();
+      const prev = memos[qId];
+      if ((prev?.text || '') === text) return;
+      memos[qId] = { text, updated: Date.now(), sent: false, queued: false };
+      if (!text) delete memos[qId];
+      store.set('sake_memos', memos);
+      $('quiz-memo-status').textContent = text ? '💾 保存しました' : '';
+    }
+
+    // 問題を離れるとき：変わったメモを送信待ちに入れて送る
+    function flushMemo() {
+      clearTimeout(memoTimer);
+      saveMemoDraft();
+      const q = currentQuizList[currentQuizIndex];
+      if (!q) return;
+      const qId = qz.id(q);
+      const m = memos[qId];
+      if (!MEMO_ENDPOINT || !m?.text || m.queued) return; // 送り先が未設定なら端末に保存するだけ
+      const opt = (k) => k ? `${k}: ${qz.option(q, k) || ''}` : '';
+      memoQueue.push({
+        sentAt: new Date().toISOString(), qid: qId, chapter: qz.chapter(q), theme: qz.theme(q),
+        question: qz.question(q), chosen: opt(currentAttempt?.chosen), answer: opt(qz.answer(q)),
+        result: currentAttempt ? (currentAttempt.correct ? '正解' : '不正解') : '', memo: m.text,
+      });
+      m.queued = true;
+      store.set('sake_memos', memos);
+      store.set('sake_memo_queue', memoQueue);
+      syncMemos();
+    }
+
+    async function syncMemos() {
+      if (!MEMO_ENDPOINT || !memoQueue.length || !navigator.onLine) return;
+      const batch = memoQueue.slice(0, 50);
+      try {
+        // Apps Script は CORS の返事を返さないので no-cors で送る（届いたかは中身を読めない）
+        await fetch(MEMO_ENDPOINT, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ token: MEMO_TOKEN, items: batch }) });
+        memoQueue = memoQueue.slice(batch.length);
+        store.set('sake_memo_queue', memoQueue);
+        batch.forEach(it => { if (memos[it.qid] && memos[it.qid].text === it.memo) memos[it.qid].sent = true; });
+        store.set('sake_memos', memos);
+        if (memoQueue.length) syncMemos();
+      } catch (err) {
+        console.warn('メモを送れませんでした。あとで送ります。', err);
+      }
+    }
+    window.addEventListener('online', () => syncMemos());
+    // アプリを閉じる・切り替えるときも、書きかけのメモを送信待ちに入れる
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && answered && !$('quiz-card').classList.contains('hidden')) flushMemo();
+    });
 
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1303,6 +1388,7 @@
       setQuizMode('all');
       switchTab('home');
       $('loading').classList.add('hidden');
+      syncMemos(); // 前回送れなかったメモがあれば送る
     });
 
     async function loadData() {
@@ -1377,7 +1463,9 @@
       $('btn-start-quiz').addEventListener('click', startQuizSession);
       $('btn-clear-theme').addEventListener('click', () => { currentQuizTheme = ''; currentQuizChapter = ''; setQuizMode(currentQuizMode); });
       $('btn-next-quiz').addEventListener('click', nextQuestion);
-      $('btn-quit-quiz').addEventListener('click', () => { if (sessionAnsweredCount() > 0) showQuizSummary(); else showSetup(); });
+      $('btn-quit-quiz').addEventListener('click', () => { if (answered) flushMemo(); if (sessionAnsweredCount() > 0) showQuizSummary(); else showSetup(); });
+      $('quiz-memo').addEventListener('input', () => { clearTimeout(memoTimer); memoTimer = setTimeout(saveMemoDraft, 600); });
+      $('quiz-memo').addEventListener('blur', saveMemoDraft);
       $('quiz-review-checkbox').addEventListener('change', toggleReviewCurrentQuestion);
       $('btn-back-setup').addEventListener('click', () => { showSetup(); $('quiz-manual').open = true; });
 
@@ -1453,6 +1541,7 @@
 
     /* ==================== タブ ==================== */
     function switchTab(tab) {
+      if (answered && !$('quiz-card').classList.contains('hidden')) flushMemo();
       ['home', 'textbook', 'quiz', 'stats'].forEach(t => {
         $(`sec-${t}`).classList.toggle('hidden', t !== tab);
         $(`nav-${t}`).className = `nav-btn px-2 sm:px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition ${
@@ -1767,6 +1856,9 @@
 
       $('quiz-explanation-box').classList.add('hidden');
       $('quiz-review-checkbox').checked = reviewIds.includes(qId);
+      currentAttempt = null;
+      $('quiz-memo').value = memos[qId]?.text || '';
+      $('quiz-memo-status').textContent = memoStatus(qId);
       $('btn-next-quiz').textContent = currentQuizIndex < total - 1 ? '次の問題 ➔' : '結果を見る ➔';
 
       const theme = qz.theme(q);
@@ -1810,6 +1902,7 @@
       const qId = qz.id(q);
       const correctAns = qz.answer(q);
       const isCorrect = selectedKey === correctAns;
+      currentAttempt = { chosen: selectedKey, correct: isCorrect };
 
       const buttons = [...$('quiz-options').querySelectorAll('.opt-btn')];
       buttons.forEach(btn => { btn.disabled = true; btn.classList.remove('hover:bg-slate-100', 'dark:hover:bg-slate-700'); });
@@ -1862,6 +1955,7 @@
 
     function nextQuestion() {
       if (!answered) return;
+      flushMemo();
       if (currentQuizIndex < currentQuizList.length - 1) {
         currentQuizIndex++;
         renderQuestion();
@@ -2028,7 +2122,7 @@
       const data = {
         app: 'sake-diploma', version: 3, exportedAt: new Date().toISOString(),
         reviewIds, understoodIds, quizStats, activity,
-        dailyGoal, bestCombo, badges: store.get('sake_badges', []), examDate, readIds,
+        dailyGoal, bestCombo, badges: store.get('sake_badges', []), examDate, readIds, memos,
       };
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -2070,6 +2164,9 @@
           localStorage.removeItem('sake_pass_seen');
           readIds = (data.readIds || []).map(String);
           store.set('sake_read_ids', readIds);
+          // メモは、読み込んだファイルのものを送信済みとして取り込む（スプレッドシートに二重に送らない）
+          memos = data.memos || memos;
+          store.set('sake_memos', memos);
           if (data.badges) store.set('sake_badges', data.badges); else localStorage.removeItem('sake_badges');
           ['sake_conquered', 'sake_rank_seen', 'sake_map_seen'].forEach(k => localStorage.removeItem(k));
           checkProgress(true);
@@ -2084,10 +2181,10 @@
 
     function resetProgress() {
       if (!confirm('この端末の学習記録（わかった・要復習・解答履歴）をすべて消去します。元に戻せません。よろしいですか？')) return;
-      reviewIds = []; understoodIds = []; quizStats = {}; activity = {}; bestCombo = 0; readIds = []; guidedTb = null;
+      reviewIds = []; understoodIds = []; quizStats = {}; activity = {}; bestCombo = 0; readIds = []; guidedTb = null; memos = {}; memoQueue = [];
       ['sake_review_ids', 'sake_understood_ids', 'sake_understood_themes', 'sake_quiz_stats', 'sake_activity',
         'sake_best_combo', 'sake_badges', 'sake_conquered', 'sake_rank_seen', 'sake_map_seen', 'sake_pass_seen',
-        'sake_read_ids'].forEach(k => localStorage.removeItem(k));
+        'sake_read_ids', 'sake_memos', 'sake_memo_queue'].forEach(k => localStorage.removeItem(k));
       refreshAll();
     }
 
